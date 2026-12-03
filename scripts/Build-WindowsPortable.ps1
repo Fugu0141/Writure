@@ -33,6 +33,8 @@ try {
         }
     }
     Copy-Item -LiteralPath (Join-Path $repo 'docs/WINDOWS_PORTABLE.md') -Destination (Join-Path $publish 'READ-ME.md')
+    & (Join-Path $PSScriptRoot 'Collect-DependencyInventory.ps1') -AssetsFile (Join-Path $repo 'src/Writure.Desktop/obj/project.assets.json') -Destination (Join-Path $publish 'third-party') -RuntimeIdentifier 'win-x64'
+    Copy-Item -LiteralPath (Join-Path $repo 'docs/DISTRIBUTION_REVIEW.md') -Destination (Join-Path $publish 'DISTRIBUTION_REVIEW.md')
     $revision = (& git -C $repo rev-parse HEAD)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the source commit.' }
     $sdk = (& dotnet --version)

@@ -40,3 +40,22 @@ jobs:
           path: artifacts/
           if-no-files-found: error
           retention-days: 14
+
+  dependency-audit:
+    # Independent gate: a security failure is visible without hiding normal
+    # regression tests or blocking generation of internal development builds.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Audit runtime and test dependencies
+        shell: pwsh
+        run: |
+          dotnet restore src/Writure.Desktop/Writure.Desktop.csproj -r win-x64 --force --no-cache -p:SelfContained=true -p:WritureStrictAudit=true
+          $desktop = $LASTEXITCODE
+          dotnet restore tests/Writure.Tests/Writure.Tests.csproj --force --no-cache -p:WritureStrictAudit=true
+          $tests = $LASTEXITCODE
+          if ($desktop -ne 0 -or $tests -ne 0) { throw "Dependency audit failed: desktop=$desktop tests=$tests" }
