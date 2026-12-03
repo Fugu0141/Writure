@@ -40,7 +40,7 @@ public sealed class ProjectTests : IDisposable
             entry = project.EntryPath;
             Assert.Equal(Path.Combine(_temp, "Unity入門", "Unity入門.writure"), entry);
             var session = new DocumentSession(project.Snapshot);
-            session.ReplaceText("日本語\n第二段落");
+            session.ReplacePartText(session.Snapshot.Parts[0].Id, "日本語\n第二段落");
             Assert.True(session.IsDirty);
             project.Save(session.Snapshot);
             session.MarkSaved(session.Snapshot.Revision);
@@ -48,7 +48,7 @@ public sealed class ProjectTests : IDisposable
             Assert.Equal(2, Directory.GetDirectories(Path.Combine(_temp, "Unity入門", "snapshots")).Length);
         }
         using var reopened = _store.Open(entry);
-        Assert.Equal("日本語\n第二段落", reopened.Snapshot.Text);
+        Assert.Equal("日本語\n第二段落", reopened.Snapshot.Parts[0].Text);
         Assert.Equal(1L, reopened.Snapshot.Revision);
     }
 
@@ -73,10 +73,10 @@ public sealed class ProjectTests : IDisposable
     {
         using var project = _store.Create(_temp, "Book");
         var original = File.ReadAllText(project.EntryPath);
-        File.WriteAllText(project.EntryPath, original.Replace("\"formatVersion\": 1", "\"formatVersion\": 99"));
-        Assert.Throws<InvalidDataException>(() => project.Save(project.Snapshot with { Text = "new", Revision = 1 }));
+        File.WriteAllText(project.EntryPath, original.Replace("\"formatVersion\": 2", "\"formatVersion\": 99"));
+        Assert.Throws<InvalidDataException>(() => project.Save(project.Snapshot with { Parts = [project.Snapshot.Parts[0] with { Text = "new" }], Revision = 1 }));
         Assert.Contains("99", File.ReadAllText(project.EntryPath));
-        Assert.Equal("", project.Snapshot.Text);
+        Assert.Equal("", project.Snapshot.Parts[0].Text);
     }
 
     [Fact]
@@ -102,8 +102,8 @@ public sealed class ProjectTests : IDisposable
         var index = Path.Combine(_temp, "index.json");
         File.WriteAllText(index, "invalid");
         Assert.Throws<System.Text.Json.JsonException>(() => new RecentProjects(index).Load());
-        project.Save(project.Snapshot with { Text = "ok", Revision = 1 });
-        Assert.Equal("ok", project.Snapshot.Text);
+        project.Save(project.Snapshot with { Parts = [project.Snapshot.Parts[0] with { Text = "ok" }], Revision = 1 });
+        Assert.Equal("ok", project.Snapshot.Parts[0].Text);
     }
 
     [Fact]
@@ -114,6 +114,56 @@ public sealed class ProjectTests : IDisposable
             entry = project.EntryPath;
         File.WriteAllText(entry, "{}");
         Assert.Throws<System.Text.Json.JsonException>(() => _store.Open(entry));
+    }
+
+    [Fact]
+    public void LegacyTextMigratesWithoutReinterpretation()
+    {
+        var id = Guid.NewGuid();
+        var generation = Guid.NewGuid().ToString("N");
+        var root = Path.Combine(_temp, "Legacy");
+        var documents = Path.Combine(root, "snapshots", generation, "documents");
+        Directory.CreateDirectory(documents);
+        var entry = Path.Combine(root, "Legacy.writure");
+        var oldText = "# 見出しではない\r\n本文";
+        File.WriteAllText(entry, System.Text.Json.JsonSerializer.Serialize(new
+        { formatVersion = 1, projectId = id, generation }));
+        var oldDocument = Path.Combine(documents, "document.json");
+        File.WriteAllText(oldDocument, System.Text.Json.JsonSerializer.Serialize(new
+        { projectId = id, name = "Legacy", revision = 3, text = oldText }));
+        var oldBytes = File.ReadAllText(oldDocument);
+        using (var project = _store.Open(entry))
+        {
+            Assert.Equal(PartKind.Body, project.Snapshot.Parts[0].Kind);
+            Assert.Equal(oldText, project.Snapshot.Parts[0].Text);
+            Assert.Contains("\"formatVersion\":1", File.ReadAllText(entry));
+            project.Save(project.Snapshot);
+        }
+        using var reopened = _store.Open(entry);
+        Assert.Equal(oldText, reopened.Snapshot.Parts[0].Text);
+        Assert.Equal(id, reopened.Snapshot.Parts[0].Id);
+        Assert.Contains("\"formatVersion\": 2", File.ReadAllText(entry));
+        Assert.Equal(oldBytes, File.ReadAllText(oldDocument));
+    }
+
+    [Fact]
+    public void MultiplePartsRoundTripWithIdentityAndOrder()
+    {
+        string entry;
+        ProjectSnapshot expected;
+        using (var project = _store.Create(_temp, "Parts"))
+        {
+            entry = project.EntryPath;
+            var session = new DocumentSession(project.Snapshot);
+            var first = session.Snapshot.Parts[0].Id;
+            session.ReplacePartText(first, "本文");
+            var heading = session.InsertAfter(first, PartKind.Heading);
+            session.ReplacePartText(heading, "見出し");
+            expected = session.Snapshot;
+            project.Save(expected);
+        }
+        using var reopened = _store.Open(entry);
+        Assert.True(expected.ContentEquals(reopened.Snapshot));
     }
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);

@@ -6,10 +6,10 @@ namespace Writure.Infrastructure.Storage;
 public sealed class JsonProjectStore : IProjectStore
 {
     public const string Extension = ".writure";
-    private const int FormatVersion = 1;
+    private const int FormatVersion = 2;
 
     private sealed record Manifest(int FormatVersion, Guid ProjectId, string Generation);
-    private sealed record StoredDocument(Guid ProjectId, string Name, long Revision, string Text);
+    private sealed record LegacyDocument(Guid ProjectId, string Name, long Revision, string Text);
 
     public IProjectLease Create(string parentDirectory, string name)
     {
@@ -66,7 +66,7 @@ public sealed class JsonProjectStore : IProjectStore
     {
         AtomicJson.RejectLinks(path);
         var manifest = AtomicJson.Read<Manifest>(path);
-        if (manifest.FormatVersion != FormatVersion || manifest.ProjectId == Guid.Empty ||
+        if (manifest.FormatVersion is not (1 or FormatVersion) || manifest.ProjectId == Guid.Empty ||
             !Guid.TryParseExact(manifest.Generation, "N", out var generation) ||
             generation == Guid.Empty)
             throw new InvalidDataException("未対応の形式または破損したプロジェクトです。");
@@ -78,8 +78,13 @@ public sealed class JsonProjectStore : IProjectStore
         var path = Path.Combine(Path.GetDirectoryName(entryPath)!, "snapshots", manifest.Generation,
             "documents", "document.json");
         AtomicJson.RejectLinks(path);
-        var document = AtomicJson.Read<StoredDocument>(path);
-        var snapshot = new ProjectSnapshot(document.ProjectId, document.Name, document.Revision, document.Text);
+        ProjectSnapshot snapshot;
+        if (manifest.FormatVersion == 1)
+        {
+            var document = AtomicJson.Read<LegacyDocument>(path);
+            snapshot = ProjectSnapshot.FromLegacy(document.ProjectId, document.Name, document.Revision, document.Text);
+        }
+        else snapshot = AtomicJson.Read<ProjectSnapshot>(path);
         snapshot.Validate();
         if (snapshot.ProjectId != manifest.ProjectId)
             throw new InvalidDataException("Project ID mismatch.");
@@ -96,10 +101,9 @@ public sealed class JsonProjectStore : IProjectStore
         AtomicJson.RejectLinks(documents);
         Directory.CreateDirectory(documents);
         var manifest = new Manifest(FormatVersion, snapshot.ProjectId, generation);
-        AtomicJson.Write(Path.Combine(documents, "document.json"),
-            new StoredDocument(snapshot.ProjectId, snapshot.Name, snapshot.Revision, snapshot.Text), false);
+        AtomicJson.Write(Path.Combine(documents, "document.json"), snapshot, false);
         // Verify the complete generation before changing the entry pointer.
-        if (ReadSnapshot(entryPath, manifest) != snapshot)
+        if (!ReadSnapshot(entryPath, manifest).ContentEquals(snapshot))
             throw new InvalidDataException("Snapshot verification failed.");
         AtomicJson.Write(entryPath, manifest, overwrite);
         // Old generations are intentionally retained. Cleanup/recovery UI is later work.
@@ -120,11 +124,11 @@ public sealed class JsonProjectStore : IProjectStore
             next.Validate();
             if (next.ProjectId != Snapshot.ProjectId || next.Name != Snapshot.Name ||
                 next.Revision < Snapshot.Revision ||
-                (next.Revision == Snapshot.Revision && next != Snapshot))
+                (next.Revision == Snapshot.Revision && !next.ContentEquals(Snapshot)))
                 throw new InvalidDataException("Invalid revision or project identity.");
             if (ReadManifest(EntryPath) != _manifest)
                 throw new IOException("プロジェクトが外部から変更されました。");
-            if (next == Snapshot) return;
+            if (next.ContentEquals(Snapshot) && _manifest.FormatVersion == FormatVersion) return;
             _manifest = WriteGeneration(EntryPath, next, overwrite: true);
             Snapshot = next;
         }

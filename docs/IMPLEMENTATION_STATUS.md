@@ -1,31 +1,38 @@
-# Implementation checkpoint 01 — project-to-editor slice
+# Checkpoint 02 — editable standard parts
 
-This is development code, not V1.0-pre1. The requirements in README and BASIC_DESIGN remain in force.
+Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
 ## Run on Windows
 
-Install the .NET 10 SDK, then:
+Install the .NET 10 SDK:
 
 ```powershell
 dotnet run --project src/Writure.Desktop
 dotnet test tests/Writure.Tests
 ```
 
-The initial Avalonia version is pinned to 11.3.0 as a candidate, not a completed S0 decision.
-The current editor uses a native multiline TextBox as an input/IME probe, not a physical page layout engine. Native undo is available through the text control; Core command history and live trigger conversion are not implemented yet.
+Checkpoint 01 commit 542d65d passed GitHub Actions on Windows, Linux and macOS (run 47113050060). Checkpoint 02 has a new CI run; Windows interactive testing is not yet performed.
 
-## Storage format 1 (development)
+## Editing
 
-The name is used unchanged for the folder and entry basename. The entry file contains formatVersion, projectId and generation (a GUID in N format). The current generation contains documents/document.json (projectId, name, revision, text). The entry is replaced after the new generation is flushed and reread. Old generations remain; no pruning or automatic recovery is implemented. Assets and fonts directories are reserved. The lock file remains on disk; the open handle, not its presence, is the writer lock.
+A single scrollable white working surface begins at A4 size (96 DIP/inch). It expands for long content; it is not yet pagination or a print-accurate layout engine. Each body/heading part has stable ID and independent text, with native multiline input and visible selection. Toolbar commands insert after the selected part, change type, delete, undo/redo. Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z are routed to Core history. Text history is per observed text change, not grouped into natural typing units yet. Undo after saving can restore the saved content without a dirty indicator; revision numbers still increase.
 
-This first format is intentionally limited to one text document; later migration is required for templates and parts. There is no power-loss or hostile-filesystem guarantee; directory durability, cross-process and link race behavior, network filesystems and recovery remain to be validated. Save operations are synchronous at this checkpoint.
+The exact sequential body input '#' then '# ' converts to a heading. Paste of longer strings is literal; a paste completing that exact sequence may convert. Existing text is not parsed automatically. IME commit/cancel interaction, native caret and key routing must be verified on Windows; the native TextBox is the current input backend, not a custom renderer.
 
-## Manual Windows check (not yet performed)
+## Storage format 2 (development)
 
-1. Start with no project index; create a project using a Japanese name and a local folder.
-2. Confirm the editor opens directly. Type Japanese with IME, convert/cancel, navigate, paste, undo.
-3. Save, close, reopen from the list and compare exact text. Add the same entry again; confirm no duplicate.
-4. Try an existing name, missing file, corrupted index, unknown format, another running writer and an unwritable save location. Confirm other projects remain accessible.
-5. Confirm closing unsaved edits requires save or explicit discard.
+The entry file contains formatVersion, projectId and generation (GUID N format). Generation documents/document.json contains projectId, name, revision and an ordered parts array (id, kind numeric 0 body / 1 heading, text). Invalid or duplicate IDs and unknown kinds are rejected. Snapshots are immutable; generation verification compares content structurally.
 
-S0 still requires real Windows IME and DPI, Japanese PDF output/measurement and license validation. S1 requires physical paper, heading conversion, selection and Core editing history. S2 is partial: launcher and basic storage are implemented, but PDF and recovery UI are not. S3–S7 remain open. CI and manual results must be recorded separately.
+Format 1 opens in memory as one literal body with a deterministic ID (project ID); explicit save writes format 2 and preserves the original generation. It does not rewrite the old document or interpret Markdown. Older binaries cannot open a format 2 entry. There is no automatic downgrade.
+
+The existing generation save, exclusive file handle, recent-index independence, and old-generation retention remain. No pruning/recovery UI or hostile-filesystem/power-loss guarantee. Save is synchronous.
+
+## Manual Windows validation pending
+
+1. Create a project with a Japanese name, edit a body, convert # + space, add a second body, type Japanese using IME, convert/cancel, paste multiline text.
+2. Test focus, caret, Enter/Delete, changing types, insert/delete, undo/redo, keyboard shortcuts and unsaved close.
+3. Save/reopen and confirm text, part order, ID and styles; open a version 1 project and save without losing text.
+4. Try a duplicate name, missing project, corrupt index, unknown version, competing writer and unwritable location.
+5. Inspect A4 surface at multiple DPI settings. Long content extends the page; no PDF yet.
+
+S0 remains open (Windows IME/DPI, shared measurement/PDF, licensing); S1 now has basic standard parts and history, but selection/IME, natural history and physical layout remain incomplete. S2 launcher/storage are implemented provisionally, PDF/recovery UI pending. S3 insertion toolbar is preliminary; insertion cursor/IL and all subsequent stages remain open. No release criteria are waived.
