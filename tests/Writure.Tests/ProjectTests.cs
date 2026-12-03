@@ -206,22 +206,61 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Fact]
-    public void InputRulesRoundTripAndOldFormatDefaultsRemainAvailable()
+    public void InputRulesRoundTripWithTemplateTarget()
     {
         string entry;
         using (var project = _store.Create(_temp, "Rules"))
         {
             entry = project.EntryPath;
             var session = new DocumentSession(project.Snapshot);
+            var template = new Writure.Core.Templates.TemplateDefinition(Guid.NewGuid(), 1, "Note", 100, 60,
+                [new(Guid.NewGuid(), Writure.Core.Templates.ElementKind.Text, 0, 0, 100, 60, 0xff000000, "", "body")]);
+            session.RegisterTemplate(template);
+            session.SetInputRule(new Writure.Core.Input.InputRule("#", template.Id), true);
             session.SetInputRule(new Writure.Core.Input.InputRule("!heading", null));
             project.Save(session.Snapshot);
         }
         using var reopened = _store.Open(entry);
-        Assert.Single(reopened.Snapshot.RuleOverrides);
+        Assert.Equal(2, reopened.Snapshot.RuleOverrides.Length);
         var s = new DocumentSession(reopened.Snapshot);
         var id = s.Snapshot.Parts[0].Id;
         s.ReplacePartText(id, "!heading", true);
         Assert.Equal(PartKind.Heading, s.ReplacePartText(id, "!heading ", true).Kind);
+        var next = s.InsertAfter(id, PartKind.Body);
+        s.ReplacePartText(next, "#", true);
+        Assert.Equal(reopened.Snapshot.Definitions.Single().Reference, s.ReplacePartText(next, "# ", true).Template);
+    }
+
+    [Fact]
+    public void VersionSixOpensWithDefaultRuleAndMigratesWithoutOverwritingGeneration()
+    {
+        var id = Guid.NewGuid();
+        var partId = Guid.NewGuid();
+        var generation = Guid.NewGuid().ToString("N");
+        var root = Path.Combine(_temp, "V6");
+        var documents = Path.Combine(root, "snapshots", generation, "documents");
+        Directory.CreateDirectory(documents);
+        var entry = Path.Combine(root, "V6.writure");
+        File.WriteAllText(entry, System.Text.Json.JsonSerializer.Serialize(new
+        { formatVersion = 6, projectId = id, generation }));
+        var original = Path.Combine(documents, "document.json");
+        File.WriteAllText(original, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            projectId = id, name = "V6", revision = 5,
+            parts = new[] { new { id = partId, kind = 0, text = "# literal" } }
+        }));
+        var bytes = File.ReadAllText(original);
+        using (var project = _store.Open(entry))
+        {
+            Assert.Empty(project.Snapshot.RuleOverrides);
+            Assert.Equal("# literal", project.Snapshot.Parts[0].Text);
+            Assert.Equal("#", Writure.Core.Input.InputRules.Effective(project.Snapshot).Single().Token);
+            project.Save(project.Snapshot);
+        }
+        using var reopened = _store.Open(entry);
+        Assert.Equal(partId, reopened.Snapshot.Parts[0].Id);
+        Assert.Contains("\"formatVersion\": 7", File.ReadAllText(entry));
+        Assert.Equal(bytes, File.ReadAllText(original));
     }
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);
