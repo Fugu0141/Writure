@@ -128,5 +128,38 @@ public sealed class ImageAssetTests : IDisposable
         Assert.Equal("broken", File.ReadAllText(entry));
     }
 
+    [Fact]
+    public void ExactRepairRestoresMissingAndCorruptImagesWithoutEditingDocument()
+    {
+        using var lease = new JsonProjectStore().Create(_root, "Repair");
+        var png = Png();
+        var id = lease.StoreImage(png);
+        var s = new DocumentSession(lease.Snapshot);
+        var t = Template(id);
+        s.RegisterTemplate(t); s.InsertTemplate(null, t.Reference);
+        lease.Save(s.Snapshot);
+        var snapshot = lease.Snapshot;
+        var repair = Assert.IsAssignableFrom<IImageAssetRepair>(lease);
+        var path = Path.Combine(_root, "Repair", "assets", id + ".png");
+        Assert.Equal(ImageAssetState.Healthy, repair.InspectImage(id).State);
+        Assert.False(repair.RepairImage(id, png));
+        File.Delete(path);
+        Assert.Equal(ImageAssetState.Missing, repair.InspectImage(id).State);
+        Assert.Throws<InvalidDataException>(() => repair.RepairImage(id, [1, 2, 3]));
+        Assert.False(File.Exists(path));
+        Assert.True(repair.RepairImage(id, png));
+        File.WriteAllText(path, "damaged");
+        Assert.Equal(ImageAssetState.Corrupt, repair.InspectImage(id).State);
+        Assert.Throws<InvalidDataException>(() => repair.RepairImage(id, [1, 2, 3]));
+        Assert.Equal("damaged", File.ReadAllText(path));
+        Assert.True(repair.RepairImage(id, png));
+        Assert.Equal("damaged", File.ReadAllText(Assert.Single(Directory.GetFiles(
+            Path.Combine(_root, "Repair", "assets", "quarantine")))));
+        Assert.Equal(ImageAssetState.Healthy, repair.InspectImage(id).State);
+        Assert.Same(snapshot, lease.Snapshot);
+        using var publication = PreparedPublication.Create(snapshot, lease);
+        Assert.IsType<DrawImage>(publication.Page.Commands[0]);
+    }
+
     public void Dispose() => Directory.Delete(_root, true);
 }

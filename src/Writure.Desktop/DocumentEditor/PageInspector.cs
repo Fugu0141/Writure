@@ -84,6 +84,14 @@ internal sealed class PageInspector : Border, IDisposable
             ShowPage(_index.PageForSelection(_selected, _page));
     }
 
+    public void InvalidateAssets(ProjectSnapshot snapshot, Guid? selected)
+    {
+        if (_disposed || !IsVisible) return;
+        ReleasePublication();
+        _pending = null;
+        Observe(snapshot, selected);
+    }
+
     private bool IsCurrent => _pending is not null && _rendered?.Revision == _pending.Revision;
 
     private void Refresh()

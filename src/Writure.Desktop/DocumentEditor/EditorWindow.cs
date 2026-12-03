@@ -85,6 +85,9 @@ public sealed class EditorWindow : Window
         var versions = new Button { Content = "パーツ版管理", Margin = new Thickness(0, 0, 4, 4) };
         versions.Click += async (_, _) => await ManageTemplateVersionsAsync();
         toolbar.Children.Add(versions);
+        var assets = new Button { Content = "画像素材", IsEnabled = lease is IImageAssetRepair, Margin = new Thickness(0, 0, 4, 4) };
+        assets.Click += async (_, _) => await ManageAssetsAsync();
+        toolbar.Children.Add(assets);
         var rules = new Button { Content = "入力規則", Margin = new Thickness(0, 0, 4, 4) };
         rules.Click += async (_, _) => await EditInputRulesAsync();
         toolbar.Children.Add(rules);
@@ -835,6 +838,29 @@ public sealed class EditorWindow : Window
             _status.Text = "出版できません。執筆内容は保持されています: " + ex.Message;
         }
         finally { _previewOpen = false; }
+    }
+
+    private bool _assetsOpen;
+    private async Task ManageAssetsAsync()
+    {
+        if (_assetsOpen || _lease is not IImageAssetRepair repair) return;
+        _assetsOpen = true;
+        try
+        {
+            CancelDrag(); FlushInputs();
+            var window = new ImageAssetsWindow(repair, _session.Snapshot);
+            await window.ShowDialog<bool>(this);
+            if (window.Changed)
+            {
+                // Refresh even if the document revision itself did not change.
+                _imageCache.Dispose();
+                RenderParts(_selected, false);
+                _pageInspector.InvalidateAssets(_session.Snapshot, _selected);
+                _status.Text = "画像素材を再読み込みしました。";
+            }
+        }
+        catch (Exception ex) { _status.Text = "画像素材を管理できません: " + ex.Message; }
+        finally { _assetsOpen = false; UpdateState(); }
     }
 
     private bool _recoveryOpen;

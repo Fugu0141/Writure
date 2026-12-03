@@ -8,14 +8,17 @@ public static class ImageCodec
     private const int MaxDimension = 8192;
     private const long MaxPixels = 8_000_000;
 
-    public static byte[] ReadSource(string path)
+    public static byte[] ReadSource(string path) => Normalize(ReadSourceBytes(path));
+
+    public static byte[] ReadSourceBytes(string path)
     {
         using var stream = File.OpenRead(path);
         if (stream.Length <= 0 || stream.Length > MaxBytes)
             throw new InvalidDataException("画像ファイルのサイズが上限を超えています。");
         var bytes = new byte[(int)stream.Length];
         stream.ReadExactly(bytes);
-        return Normalize(bytes);
+        if (stream.ReadByte() != -1) throw new InvalidDataException("画像ファイルが読み込み中に変更されました。");
+        return bytes;
     }
 
     // Decode into a bounded bitmap before accepting the asset. Re-encode into PNG

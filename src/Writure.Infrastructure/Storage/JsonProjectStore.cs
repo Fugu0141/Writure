@@ -138,7 +138,7 @@ public sealed partial class JsonProjectStore : IProjectStore, IProjectRescue
     }
 
     private sealed class Lease(string entryPath, Manifest manifest, ProjectSnapshot snapshot,
-        FileStream fileLock) : IProjectLease, IProjectRecovery
+        FileStream fileLock) : IProjectLease, IProjectRecovery, IImageAssetRepair
     {
         private bool _disposed;
         private readonly ProjectImageAssets _assets = new(entryPath);
@@ -156,6 +156,20 @@ public sealed partial class JsonProjectStore : IProjectStore, IProjectRescue
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             return _assets.StoreImage(png);
+        }
+
+        public ImageAssetHealth InspectImage(string id)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _assets.InspectImage(id);
+        }
+
+        public bool RepairImage(string id, byte[] png)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (ReadManifest(EntryPath) != _manifest)
+                throw new IOException("プロジェクトが外部から変更されました。");
+            return _assets.RepairImage(id, png);
         }
 
         private string DraftPath => EntryPath + ".recovery.json";
