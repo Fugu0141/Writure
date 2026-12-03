@@ -37,8 +37,20 @@ public sealed class DocumentSession
         var index = IndexOf(id);
         var previous = Snapshot.Parts[index];
         if (previous.Template is not null) throw new InvalidOperationException("自作パーツは入力欄を編集してください。");
-        var next = interpretTrigger ? StandardInput.Apply(previous, text) : previous with { Text = text };
+        var next = interpretTrigger && NamedInput.IsLivePrefix(previous, text, Snapshot)
+            ? NamedInput.Convert(previous, text, Snapshot)
+            : interpretTrigger ? StandardInput.Apply(previous, text) : previous with { Text = text };
         if (next != previous) Apply(Snapshot.Parts.SetItem(index, next));
+        return next;
+    }
+
+    // Explicit conversion of a completed or pasted invocation, in one undo entry.
+    public DocumentPart ConvertNamedInput(Guid id)
+    {
+        var index = IndexOf(id);
+        var source = Snapshot.Parts[index];
+        var next = NamedInput.Convert(source, source.Text, Snapshot);
+        Apply(Snapshot.Parts.SetItem(index, next));
         return next;
     }
 
