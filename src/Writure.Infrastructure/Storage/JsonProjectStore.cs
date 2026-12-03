@@ -217,7 +217,7 @@ public sealed class JsonProjectStore : IProjectStore
                     result.Add(new(id, candidate.Revision, File.GetLastWriteTimeUtc(GenerationMarker(EntryPath, id))));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                    System.Text.Json.JsonException or ArgumentException)
+                    System.Text.Json.JsonException or ArgumentException or InvalidDataException)
                 { /* Invalid or unversioned generations are left untouched. */ }
             }
             return result.OrderByDescending(g => g.Revision).ThenByDescending(g => g.WrittenAt).ToArray();

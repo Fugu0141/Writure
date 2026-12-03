@@ -43,6 +43,9 @@ internal sealed class RecoveryController : IDisposable
         catch (Exception ex) { _report("自動バックアップに失敗しました。手動保存は可能です: " + ex.Message); }
     }
 
+    public void Pause() => _timer.Stop();
+    public void Resume() { if (_store is not null) _timer.Start(); }
+
     public void AcceptDraft()
     {
         // The existing file remains recoverable until a later save/checkpoint.

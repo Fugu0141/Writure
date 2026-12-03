@@ -842,6 +842,7 @@ public sealed class EditorWindow : Window
     {
         if (_recoveryOpen || _recovery.Store is not { } store) return;
         _recoveryOpen = true;
+        _recovery.Pause();
         try
         {
             CancelDrag(); FlushInputs();
@@ -862,7 +863,7 @@ public sealed class EditorWindow : Window
             UpdateState();
         }
         catch (Exception ex) { _recoveryStatus.Text = "復旧できません: " + ex.Message; }
-        finally { _recoveryOpen = false; }
+        finally { _recoveryOpen = false; _recovery.Resume(); }
     }
 
     private void Save()

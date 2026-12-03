@@ -99,5 +99,22 @@ public sealed class RecoveryTests : IDisposable
         Assert.Equal("saved", lease.Snapshot.Parts[0].Text);
     }
 
+    [Fact]
+    public void DamagedHistoricalMarkerDoesNotHideOtherGenerations()
+    {
+        var store = new JsonProjectStore();
+        using var lease = store.Create(_temp, "HistoryBroken");
+        var s = new DocumentSession(lease.Snapshot);
+        var id = s.Snapshot.Parts[0].Id;
+        s.ReplacePartText(id, "first"); lease.Save(s.Snapshot);
+        s.ReplacePartText(id, "second"); lease.Save(s.Snapshot);
+        var r = Assert.IsAssignableFrom<IProjectRecovery>(lease);
+        var invalid = r.ListGenerations().Single(g => g.Revision == 0);
+        var marker = Path.Combine(Path.GetDirectoryName(lease.EntryPath)!, "snapshots", invalid.Id, "generation.json");
+        File.WriteAllText(marker, "{\"formatVersion\":999,\"projectId\":\"00000000-0000-0000-0000-000000000000\",\"generation\":\"invalid\"}");
+        Assert.Equal(1, Assert.Single(r.ListGenerations()).Revision);
+        Assert.Contains("999", File.ReadAllText(marker));
+    }
+
     public void Dispose() => Directory.Delete(_temp, true);
 }

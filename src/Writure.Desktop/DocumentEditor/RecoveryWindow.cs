@@ -40,7 +40,7 @@ internal sealed class RecoveryWindow : Window
         catch (Exception ex) { status.Text = "回復データを読み込めません: " + ex.Message; }
         // Explicit deletion only; keep the file if the dialog is closed.
         Add("回復データを破棄（復元しない）", () => Close(new RecoveryChoice(null, false, true)));
-        panel.Children.Add(new TextBlock { Text = "保存世代", FontWeight = FontWeight.Bold });
+        panel.Children.Add(new TextBlock { Text = "復元可能な保存候補（未確定世代を含む場合があります）", TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.Bold });
         try
         {
             var generations = store.ListGenerations();
