@@ -39,6 +39,8 @@ public sealed class EditorWindow : Window
     private Point _dragStart;
     private bool _dragMoved;
     private readonly Dictionary<Guid, TextBox> _inputs = new();
+    private readonly Dictionary<Guid, Canvas> _templateCanvases = new();
+    private readonly Dictionary<Guid, string> _sizingDiagnostics = new();
     private readonly Dictionary<(Guid PartId, Guid FieldId), TextBox> _fieldInputs = new();
     private readonly Button _undo = new() { Content = "元に戻す" };
     private readonly Button _redo = new() { Content = "やり直す" };
@@ -144,6 +146,8 @@ public sealed class EditorWindow : Window
         try
         {
             _inputs.Clear();
+            _templateCanvases.Clear();
+            _sizingDiagnostics.Clear();
             _fieldInputs.Clear();
             _rows.Clear();
             _parts.Children.Clear();
@@ -155,9 +159,11 @@ public sealed class EditorWindow : Window
                 if (part.Template is { } reference)
                 {
                     var definition = _session.Snapshot.GetTemplate(reference);
-                    input = TemplateCanvas.Create(definition, e => definition.ResolveText(e, part),
+                    var canvas = TemplateCanvas.Create(definition, e => definition.ResolveText(e, part),
                         e => CreateFieldInput(part, definition, e), _imageCache.Get);
-                    ToolTip.SetTip(input, definition.Name);
+                    _templateCanvases.Add(id, canvas);
+                    input = canvas;
+                    RefreshTemplateSizing(id);
                     input.PointerPressed += (_, _) => Select(id);
                 }
                 else
@@ -451,12 +457,36 @@ public sealed class EditorWindow : Window
             try
             {
                 _session.ReplaceFieldText(part.Id, element.Id, box.Text ?? "");
+                RefreshTemplateSizing(part.Id);
                 _discardButton.IsVisible = false; UpdateState();
             }
             catch (Exception ex) { _status.Text = "入力欄を編集できません: " + ex.Message; }
         };
         _fieldInputs.Add(key, box);
         return box;
+    }
+
+    private void RefreshTemplateSizing(Guid id)
+    {
+        if (!_templateCanvases.TryGetValue(id, out var canvas)) return;
+        var part = _session.Snapshot.Parts.First(p => p.Id == id);
+        var definition = _session.Snapshot.GetTemplate(part.Template!);
+        var paper = PaperSize.A4;
+        var width = part.Placement?.Width ?? paper.Width - 2 * paper.Margin;
+        var height = paper.Height - 2 * paper.Margin - (part.Placement?.Y ?? 0);
+        var diagnostic = TemplateCanvas.ApplySizing(canvas, definition, e => definition.ResolveText(e, part), width, height);
+        if (diagnostic is null)
+        {
+            var hadError = _sizingDiagnostics.Remove(id);
+            ToolTip.SetTip(canvas, definition.Name);
+            if (hadError) _status.Text = "パーツの自動調整を更新しました。";
+        }
+        else
+        {
+            _sizingDiagnostics[id] = diagnostic;
+            ToolTip.SetTip(canvas, diagnostic);
+            _status.Text = $"自動調整を保留しました（入力内容は保持）: {diagnostic}";
+        }
     }
 
     private bool _designOpen;

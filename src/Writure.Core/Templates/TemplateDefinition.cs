@@ -5,6 +5,7 @@ using Writure.Core.Ports;
 namespace Writure.Core.Templates;
 
 public enum ElementKind { Text, Rectangle, Image }
+public enum TextSizing { Manual, ShrinkToFit, WrapGrow, FreeWidth }
 
 public sealed record TemplateReference(Guid Id, int Version);
 public sealed record FieldValue(Guid ElementId, string Text);
@@ -12,7 +13,8 @@ public sealed record FieldValue(Guid ElementId, string Text);
 // All dimensions are in points, relative to the root. Array order is z-order.
 public sealed record TemplateElement(Guid Id, ElementKind Kind, double X, double Y,
     double Width, double Height, uint Color, string Text, string? FieldName,
-    double FontSize = 12, bool Bold = false, string? ImageId = null)
+    double FontSize = 12, bool Bold = false, string? ImageId = null,
+    TextSizing Sizing = TextSizing.Manual, double MinimumFontSize = 6, double? MaximumWidth = null)
 {
     public bool IsField => Kind == ElementKind.Text && FieldName is not null;
 
@@ -25,6 +27,13 @@ public sealed record TemplateElement(Guid Id, ElementKind Kind, double X, double
             !double.IsFinite(FontSize) || FontSize < 6 || FontSize > 72 ||
             (Color >> 24) != 255)
             throw new InvalidDataException("要素の寸法・色・文字サイズが不正、またはルート領域外です。");
+        if (!Enum.IsDefined(Sizing) || !double.IsFinite(MinimumFontSize) ||
+            MinimumFontSize < 6 || MinimumFontSize > FontSize ||
+            (Kind != ElementKind.Text && Sizing != TextSizing.Manual) ||
+            (Sizing == TextSizing.FreeWidth
+                ? MaximumWidth is not { } max || !double.IsFinite(max) || max < Width || max > 480
+                : MaximumWidth is not null))
+            throw new InvalidDataException("文字の自動サイズ設定が不正です。");
         if (FieldName is not null && (Kind != ElementKind.Text || !ValidName(FieldName)))
             throw new InvalidDataException("入力欄名が不正です。");
         if (Kind != ElementKind.Text && Text.Length != 0)

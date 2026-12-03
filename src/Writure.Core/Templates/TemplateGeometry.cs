@@ -11,7 +11,8 @@ public static class TemplateGeometry
             throw new ArgumentException("Invalid pointer displacement.");
         var next = resize
             ? element with {
-                Width = Math.Clamp(element.Width + dx, Math.Min(1, rootWidth - element.X), rootWidth - element.X),
+                Width = Math.Clamp(element.Width + dx, Math.Min(1, rootWidth - element.X),
+                    Math.Min(rootWidth - element.X, element.MaximumWidth ?? double.MaxValue)),
                 Height = Math.Clamp(element.Height + dy, Math.Min(1, rootHeight - element.Y), rootHeight - element.Y) }
             : element with {
                 X = Math.Clamp(element.X + dx, 0, Math.Max(0, rootWidth - element.Width)),

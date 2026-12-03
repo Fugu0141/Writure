@@ -4,6 +4,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Writure.Core.Templates;
+using Writure.Core.Layout;
+using Writure.Infrastructure.Graphics;
 
 namespace Writure.Desktop.PartEditor;
 
@@ -11,6 +13,35 @@ internal static class TemplateCanvas
 {
     public const double Scale = 96.0 / 72;
     public static IBrush Brush(uint color) => new SolidColorBrush(Color.FromUInt32(color));
+
+    // Update controls in place: changing the field's dimensions must not destroy its
+    // native caret, selection or input composition.
+    public static string? ApplySizing(Canvas canvas, TemplateDefinition definition,
+        Func<TemplateElement, string> text, double width, double height)
+    {
+        if (!definition.Elements.Any(e => e.Sizing != TextSizing.Manual)) return null;
+        try
+        {
+            var measured = TemplateMeasurement.Resolve(definition, text, width, height);
+            canvas.Width = measured.Width * Scale;
+            canvas.Height = measured.Height * Scale;
+            for (var i = 0; i < measured.Elements.Length; i++)
+            {
+                var item = measured.Elements[i];
+                var control = canvas.Children[i];
+                control.Width = item.Width * Scale;
+                control.Height = item.Height * Scale;
+                if (control is TextBox box) box.FontSize = item.Style.Size * Scale;
+                else if (control is TextBlock label) label.FontSize = item.Style.Size * Scale;
+            }
+            return null;
+        }
+        catch (Exception ex)
+        {
+            // Keep the last successful geometry and native editable contents.
+            return ex.Message;
+        }
+    }
 
     public static Canvas Create(TemplateDefinition definition, Func<TemplateElement, string> text,
         Func<TemplateElement, TextBox>? input = null, Func<string, Bitmap?>? image = null)

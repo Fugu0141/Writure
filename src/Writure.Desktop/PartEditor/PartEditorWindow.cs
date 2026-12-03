@@ -9,6 +9,7 @@ using Writure.Core.Ports;
 using Writure.Infrastructure.Graphics;
 using Avalonia.Media;
 using Writure.Core.Templates;
+using Writure.Core.Layout;
 
 namespace Writure.Desktop.PartEditor;
 
@@ -46,6 +47,14 @@ internal sealed class PartEditorWindow : Window
     private readonly TextBox _field = new() { Watermark = "空欄なら固定文字" };
     private readonly TextBox _size = new() { Text = "12" };
     private readonly CheckBox _bold = new() { Content = "太字" };
+    private readonly ComboBox _sizing = new()
+    {
+        ItemsSource = new[] { "手動固定", "文字サイズを自動縮小", "固定幅・高さを自動拡張", "自由幅・上限後に折り返し" },
+        SelectedIndex = 0
+    };
+    private readonly TextBox _minimumFont = new() { Text = "6" };
+    private readonly TextBox _maximumWidth = new() { Text = "240" };
+    private readonly TextBlock _sizingStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Border _preview = new() { Background = Brushes.White, BorderBrush = Brushes.Gray,
         BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(2) };
@@ -81,7 +90,11 @@ internal sealed class PartEditorWindow : Window
         AddField(form, "文字サイズ (pt)", _size);
         form.Children.Add(_fontSlider);
         form.Children.Add(_bold);
-        foreach (var box in new[] { _name, _width, _height, _x, _y, _w, _h, _color, _text, _field, _size })
+        AddField(form, "文字のサイズ調整方式", _sizing);
+        AddField(form, "最小文字サイズ (pt・自動縮小時)", _minimumFont);
+        AddField(form, "最大幅 (pt・自由幅時)", _maximumWidth);
+        _sizing.SelectionChanged += (_, _) => LiveUpdate();
+        foreach (var box in new[] { _name, _width, _height, _x, _y, _w, _h, _color, _text, _field, _size, _minimumFont, _maximumWidth })
             box.TextChanged += (_, _) => LiveUpdate();
         _bold.Click += (_, _) => LiveUpdate();
         _kind.SelectionChanged += (_, _) => LiveUpdate();
@@ -95,6 +108,7 @@ internal sealed class PartEditorWindow : Window
         var right = new StackPanel { Margin = new Thickness(12), Spacing = 8 };
         right.Children.Add(new TextBlock { Text = "プレビュー（青枠をドラッグして移動、右下でリサイズ）", FontWeight = FontWeight.Bold });
         right.Children.Add(_preview);
+        right.Children.Add(_sizingStatus);
         right.Children.Add(_status);
         var buttons = new WrapPanel();
         Button(buttons, "登録", () => Try(() =>
@@ -172,10 +186,14 @@ internal sealed class PartEditorWindow : Window
         var kind = previous.Kind == ElementKind.Image ? ElementKind.Image :
             _kind.SelectedIndex == 1 ? ElementKind.Rectangle : ElementKind.Text;
         var field = string.IsNullOrEmpty(_field.Text) ? null : _field.Text;
+        var sizing = kind == ElementKind.Text && _sizing.SelectedIndex >= 0
+            ? (TextSizing)_sizing.SelectedIndex : TextSizing.Manual;
         var candidate = new TemplateElement(_elements[index].Id, kind, Number(_x), Number(_y),
             Number(_w), Number(_h), ParseColor(_color.Text ?? ""), kind == ElementKind.Text ? _text.Text ?? "" : "",
             kind == ElementKind.Text ? field : null, kind == ElementKind.Text ? Number(_size) : 12,
-            kind == ElementKind.Text && _bold.IsChecked == true, previous.ImageId);
+            kind == ElementKind.Text && _bold.IsChecked == true, previous.ImageId,
+            sizing, sizing == TextSizing.ShrinkToFit ? Number(_minimumFont) : 6,
+            sizing == TextSizing.FreeWidth ? Number(_maximumWidth) : null);
         candidate.Validate(Number(_width), Number(_height));
         _elements[index] = candidate;
     }
@@ -201,6 +219,10 @@ internal sealed class PartEditorWindow : Window
             _x.Text = N(e.X); _y.Text = N(e.Y); _w.Text = N(e.Width); _h.Text = N(e.Height);
             _color.Text = $"#{e.Color & 0xffffff:X6}"; _text.Text = e.Text; _field.Text = e.FieldName ?? "";
             _size.Text = N(e.FontSize); _fontSlider.Value = e.FontSize; _bold.IsChecked = e.Bold;
+            _sizing.SelectedIndex = (int)e.Sizing;
+            _sizing.IsEnabled = e.Kind == ElementKind.Text;
+            _minimumFont.Text = N(e.MinimumFontSize);
+            _maximumWidth.Text = N(e.MaximumWidth ?? Math.Max(e.Width, 240));
         }
         finally { _loading = false; }
         DrawPreview();
@@ -271,6 +293,12 @@ internal sealed class PartEditorWindow : Window
         try { definition = Build(); definition.Validate(); }
         catch (Exception ex) { _status.Text = "設定を確認してください: " + ex.Message; return; }
         var canvas = TemplateCanvas.Create(definition, e => e.Text, image: _imageCache.Get);
+        var paper = PaperSize.A4;
+        var diagnostic = TemplateCanvas.ApplySizing(canvas, definition, e => e.Text,
+            paper.Width - 2 * paper.Margin, paper.Height - 2 * paper.Margin);
+        _sizingStatus.Text = diagnostic is null
+            ? $"プレビュー領域: {canvas.Width / TemplateCanvas.Scale:0.##} × {canvas.Height / TemplateCanvas.Scale:0.##} pt（青枠は定義上の基準サイズ）"
+            : "自動調整プレビュー: " + diagnostic;
         _canvas = canvas;
         _preview.Child = canvas;
         var index = _list.SelectedIndex;

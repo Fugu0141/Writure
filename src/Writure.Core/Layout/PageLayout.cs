@@ -76,64 +76,31 @@ public sealed class SinglePageLayout(ITextMeasurer measurer)
             if (part.Template is { } reference)
             {
                 var definition = snapshot.GetTemplate(reference);
-                if (definition.Width > availableWidth + 0.00001 ||
-                    y + definition.Height > paper.Height - paper.Margin)
-                    return Fail($"自作パーツ {definition.Name} が印刷可能範囲に収まりません。");
-                foreach (var element in definition.Elements)
+                MeasuredTemplate measured;
+                try
                 {
+                    measured = new TemplateSizing(measurer).Resolve(definition,
+                        element => definition.ResolveText(element, part), availableWidth,
+                        paper.Height - paper.Margin - y);
+                }
+                catch (InvalidDataException ex) { return Fail($"自作パーツ {definition.Name}: {ex.Message}"); }
+                foreach (var item in measured.Elements)
+                {
+                    var element = item.Source;
                     var ex = startX + element.X;
                     var ey = y + element.Y;
                     if (element.Kind == ElementKind.Image)
-                    {
-                        commands.Add(new DrawImage(part.Id, element.ImageId!, ex, ey, element.Width, element.Height));
-                        continue;
-                    }
-                    if (element.Kind == ElementKind.Rectangle)
-                    {
-                        commands.Add(new DrawRectangle(part.Id, ex, ey, element.Width, element.Height, element.Color));
-                        continue;
-                    }
-                    var text = definition.ResolveText(element, part);
-                    if (text.Length == 0) continue;
-                    var elementStyle = new TextStyle(element.Bold ? PartKind.Heading : PartKind.Body,
-                        element.FontSize, element.Color);
-                    var m = measurer.GetMetrics(elementStyle);
-                    var stepSize = m.AboveBaseline + m.BelowBaseline + m.Leading;
-                    if (!double.IsFinite(stepSize) || stepSize <= 0 || m.AboveBaseline <= 0 ||
-                        m.BelowBaseline < 0 || m.Leading < 0)
-                        return Fail("文字計測結果が不正です。");
-                    var cursor = ey;
-                    foreach (var paragraph in PrintableText(text).Split('\n'))
-                    {
-                        var line = new StringBuilder();
-                        var enumerator = StringInfo.GetTextElementEnumerator(paragraph);
-                        while (enumerator.MoveNext())
+                        commands.Add(new DrawImage(part.Id, element.ImageId!, ex, ey, item.Width, item.Height));
+                    else if (element.Kind == ElementKind.Rectangle)
+                        commands.Add(new DrawRectangle(part.Id, ex, ey, item.Width, item.Height, element.Color));
+                    else
+                        foreach (var line in item.Lines)
                         {
-                            var grapheme = enumerator.GetTextElement();
-                            if (!TryExtent(line.ToString() + grapheme, elementStyle, out var width, out _))
-                                return Fail("文字計測結果が不正です。");
-                            if (width > element.Width && line.Length > 0)
-                            {
-                                if (!EmitElement(line.ToString())) return Fail($"自作パーツ {definition.Name} の文字が入力領域を超えています。");
-                                line.Clear();
-                                if (!TryExtent(grapheme, elementStyle, out width, out _)) return Fail("文字計測結果が不正です。");
-                            }
-                            if (width > element.Width) return Fail($"自作パーツ {definition.Name} の文字幅が入力領域を超えています。");
-                            line.Append(grapheme);
+                            var draw = new DrawLine(part.Id, line.Text, item.Style, ex + line.X, ey + line.Baseline);
+                            lines.Add(draw); commands.Add(draw);
                         }
-                        if (!EmitElement(line.ToString())) return Fail($"自作パーツ {definition.Name} の文字が入力領域を超えています。");
-                    }
-                    bool EmitElement(string content)
-                    {
-                        if (cursor + m.AboveBaseline + m.BelowBaseline > ey + element.Height + 0.00001 ||
-                            !TryExtent(content, elementStyle, out _, out var left)) return false;
-                        var draw = new DrawLine(part.Id, content, elementStyle, ex - left, cursor + m.AboveBaseline);
-                        lines.Add(draw); commands.Add(draw);
-                        cursor += stepSize;
-                        return true;
-                    }
                 }
-                y = fixedPosition is null ? y + definition.Height + 6 : flowY;
+                y = fixedPosition is null ? y + measured.Height + 6 : flowY;
                 continue;
             }
             var style = TextStyle.For(part.Kind);

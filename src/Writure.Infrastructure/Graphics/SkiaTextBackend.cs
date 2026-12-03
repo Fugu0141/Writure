@@ -14,10 +14,11 @@ internal sealed class SkiaTextBackend : ITextMeasurer, IDisposable
     private readonly Dictionary<PartKind, SKTypeface> _faces = new();
     private readonly Dictionary<string, SKBitmap> _images = new();
 
-    public SkiaTextBackend(ProjectSnapshot snapshot, IImageAssets? assets = null)
+    public SkiaTextBackend(ProjectSnapshot snapshot, IImageAssets? assets = null, bool loadImages = true)
     {
         try
         {
+            if (loadImages)
             foreach (var id in snapshot.Parts.Where(p => p.Template is not null)
                 .SelectMany(p => snapshot.GetTemplate(p.Template!).Elements)
                 .Select(e => e.ImageId).OfType<string>().Distinct())

@@ -73,7 +73,7 @@ public sealed class ProjectTests : IDisposable
     {
         using var project = _store.Create(_temp, "Book");
         var original = File.ReadAllText(project.EntryPath);
-        File.WriteAllText(project.EntryPath, original.Replace("\"formatVersion\": 5", "\"formatVersion\": 99"));
+        File.WriteAllText(project.EntryPath, original.Replace("\"formatVersion\": 6", "\"formatVersion\": 99"));
         Assert.Throws<InvalidDataException>(() => project.Save(project.Snapshot with { Parts = [project.Snapshot.Parts[0] with { Text = "new" }], Revision = 1 }));
         Assert.Contains("99", File.ReadAllText(project.EntryPath));
         Assert.Equal("", project.Snapshot.Parts[0].Text);
@@ -142,7 +142,7 @@ public sealed class ProjectTests : IDisposable
         using var reopened = _store.Open(entry);
         Assert.Equal(oldText, reopened.Snapshot.Parts[0].Text);
         Assert.Equal(id, reopened.Snapshot.Parts[0].Id);
-        Assert.Contains("\"formatVersion\": 5", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 6", File.ReadAllText(entry));
         Assert.Equal(oldBytes, File.ReadAllText(oldDocument));
     }
 
@@ -201,7 +201,7 @@ public sealed class ProjectTests : IDisposable
         using var project = _store.Open(entry);
         Assert.Equal(new DocumentPart(partId, PartKind.Heading, "旧見出し"), project.Snapshot.Parts[0]);
         project.Save(project.Snapshot);
-        Assert.Contains("\"formatVersion\": 5", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 6", File.ReadAllText(entry));
         Assert.True(File.Exists(Path.Combine(documents, "document.json")));
     }
 
