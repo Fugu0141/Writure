@@ -2,6 +2,7 @@ using System.Text;
 using SkiaSharp;
 using Writure.Core.Layout;
 using Writure.Core.Model;
+using Writure.Core.Templates;
 
 namespace Writure.Infrastructure.Graphics;
 
@@ -17,8 +18,19 @@ internal sealed class SkiaTextBackend : ITextMeasurer, IDisposable
         {
             foreach (var kind in Enum.GetValues<PartKind>())
             {
-                var text = string.Concat(snapshot.Parts.Where(p => p.Kind == kind)
-                    .Select(p => SinglePageLayout.PrintableText(p.Text).Replace("\n", "")));
+                var content = new List<string>();
+                foreach (var part in snapshot.Parts)
+                {
+                    if (part.Template is { } reference)
+                    {
+                        var definition = snapshot.GetTemplate(reference);
+                        content.AddRange(definition.Elements.Where(e => e.Kind == ElementKind.Text &&
+                            (e.Bold ? PartKind.Heading : PartKind.Body) == kind)
+                            .Select(e => definition.ResolveText(e, part)));
+                    }
+                    else if (part.Kind == kind) content.Add(part.Text);
+                }
+                var text = string.Concat(content.Select(t => SinglePageLayout.PrintableText(t).Replace("\n", "")));
                 // Direct Skia text drawing is not a shaping engine. Fail closed for
                 // unsupported controls, bidi scripts, marks and supplementary characters.
                 foreach (var rune in text.EnumerateRunes())
@@ -58,7 +70,7 @@ internal sealed class SkiaTextBackend : ITextMeasurer, IDisposable
     private SKPaint CreatePaint(TextStyle style) => new()
     {
         Typeface = _faces[style.Kind], TextSize = (float)style.Size,
-        IsAntialias = true, Color = SKColors.Black,
+        IsAntialias = true, Color = new SKColor(style.Color),
         SubpixelText = true
     };
 
@@ -79,11 +91,19 @@ internal sealed class SkiaTextBackend : ITextMeasurer, IDisposable
 
     public void Draw(SKCanvas canvas, PageLayout page)
     {
-        foreach (var line in page.Lines)
+        IEnumerable<DrawCommand> commands = page.Commands.IsDefault ? page.Lines.Cast<DrawCommand>() : page.Commands;
+        foreach (var command in commands)
         {
-            if (line.Text.Length == 0) continue;
-            using var paint = CreatePaint(line.Style);
-            canvas.DrawText(line.Text, (float)line.X, (float)line.Baseline, paint);
+            if (command is DrawRectangle rectangle)
+            {
+                using var fill = new SKPaint { Color = new SKColor(rectangle.Color), IsAntialias = true };
+                canvas.DrawRect((float)rectangle.X, (float)rectangle.Y, (float)rectangle.Width, (float)rectangle.Height, fill);
+            }
+            else if (command is DrawLine line && line.Text.Length != 0)
+            {
+                using var paint = CreatePaint(line.Style);
+                canvas.DrawText(line.Text, (float)line.X, (float)line.Baseline, paint);
+            }
         }
     }
 

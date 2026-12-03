@@ -1,17 +1,18 @@
 using System.Collections.Immutable;
 using Writure.Core.Input;
 using Writure.Core.Model;
+using Writure.Core.Templates;
 
 namespace Writure.Core.Editing;
 
 public sealed class DocumentSession
 {
-    private readonly Stack<ImmutableArray<DocumentPart>> _undo = new();
-    private readonly Stack<ImmutableArray<DocumentPart>> _redo = new();
-    private ImmutableArray<DocumentPart> _savedParts;
+    private readonly Stack<ProjectSnapshot> _undo = new();
+    private readonly Stack<ProjectSnapshot> _redo = new();
+    private ProjectSnapshot _saved;
     public ProjectSnapshot Snapshot { get; private set; }
     public long SavedRevision { get; private set; }
-    public bool IsDirty => !_savedParts.SequenceEqual(Snapshot.Parts);
+    public bool IsDirty => !_saved.DocumentEquals(Snapshot);
     public bool CanUndo => _undo.Count != 0;
     public bool CanRedo => _redo.Count != 0;
 
@@ -20,7 +21,7 @@ public sealed class DocumentSession
         snapshot.Validate();
         Snapshot = snapshot;
         SavedRevision = snapshot.Revision;
-        _savedParts = snapshot.Parts;
+        _saved = snapshot;
     }
 
     private int IndexOf(Guid id)
@@ -35,6 +36,7 @@ public sealed class DocumentSession
         ArgumentNullException.ThrowIfNull(text);
         var index = IndexOf(id);
         var previous = Snapshot.Parts[index];
+        if (previous.Template is not null) throw new InvalidOperationException("自作パーツは入力欄を編集してください。");
         var next = interpretTrigger ? StandardInput.Apply(previous, text) : previous with { Text = text };
         if (next != previous) Apply(Snapshot.Parts.SetItem(index, next));
         return next;
@@ -52,6 +54,7 @@ public sealed class DocumentSession
     {
         var index = IndexOf(id);
         var part = Snapshot.Parts[index];
+        if (part.Template is not null) throw new InvalidOperationException("自作パーツの種類は変更できません。");
         if (part.Kind != kind) Apply(Snapshot.Parts.SetItem(index, part with { Kind = kind }));
     }
 
@@ -87,18 +90,54 @@ public sealed class DocumentSession
         Apply(Snapshot.Parts.SetItem(index, Snapshot.Parts[index] with { Placement = placement }));
     }
 
-    private ProjectSnapshot Candidate(ImmutableArray<DocumentPart> parts)
+    public void RegisterTemplate(TemplateDefinition definition)
     {
-        var next = Snapshot with { Parts = parts, Revision = checked(Snapshot.Revision + 1) };
+        definition.Validate();
+        if (definition.Version != 1 || Snapshot.Definitions.Any(t => t.Id == definition.Id ||
+            string.Equals(t.Name, definition.Name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("同名または同じIDのパーツが既にあります。");
+        ApplySnapshot(Snapshot with { TemplateDefinitions = Snapshot.Definitions.Add(definition) });
+    }
+
+    public Guid InsertTemplate(Guid? after, TemplateReference reference)
+    {
+        var definition = Snapshot.GetTemplate(reference);
+        var part = new DocumentPart(Guid.NewGuid(), PartKind.Body, "", null, reference, definition.DefaultFields());
+        var index = after.HasValue ? IndexOf(after.Value) + 1 : 0;
+        Apply(Snapshot.Parts.Insert(index, part));
+        return part.Id;
+    }
+
+    public void ReplaceFieldText(Guid partId, Guid elementId, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var index = IndexOf(partId);
+        var part = Snapshot.Parts[index];
+        if (part.FieldValues is not { } fields) throw new ArgumentException("Not a template instance.");
+        var field = fields.FirstOrDefault(f => f.ElementId == elementId)
+            ?? throw new ArgumentException("Unknown field.");
+        if (field.Text == text) return;
+        Apply(Snapshot.Parts.SetItem(index, part with
+        { FieldValues = fields.SetItem(fields.IndexOf(field), field with { Text = text }) }));
+    }
+
+    private ProjectSnapshot Candidate(ProjectSnapshot content)
+    {
+        var next = content with { Revision = checked(Snapshot.Revision + 1) };
         next.Validate();
         return next;
     }
 
     private void Apply(ImmutableArray<DocumentPart> parts)
     {
-        if (Snapshot.Parts.SequenceEqual(parts)) return;
-        var next = Candidate(parts);
-        _undo.Push(Snapshot.Parts);
+        ApplySnapshot(Snapshot with { Parts = parts });
+    }
+
+    private void ApplySnapshot(ProjectSnapshot content)
+    {
+        if (Snapshot.DocumentEquals(content)) return;
+        var next = Candidate(content);
+        _undo.Push(Snapshot);
         _redo.Clear();
         Snapshot = next;
     }
@@ -107,7 +146,7 @@ public sealed class DocumentSession
     {
         if (!CanUndo) return false;
         var next = Candidate(_undo.Peek());
-        _redo.Push(Snapshot.Parts);
+        _redo.Push(Snapshot);
         _undo.Pop();
         Snapshot = next;
         return true;
@@ -117,7 +156,7 @@ public sealed class DocumentSession
     {
         if (!CanRedo) return false;
         var next = Candidate(_redo.Peek());
-        _undo.Push(Snapshot.Parts);
+        _undo.Push(Snapshot);
         _redo.Pop();
         Snapshot = next;
         return true;
@@ -129,6 +168,6 @@ public sealed class DocumentSession
         if (revision != Snapshot.Revision || revision < SavedRevision)
             throw new ArgumentOutOfRangeException(nameof(revision));
         SavedRevision = revision;
-        _savedParts = Snapshot.Parts;
+        _saved = Snapshot;
     }
 }

@@ -10,6 +10,8 @@ using Writure.Core.IL;
 using Writure.Core.Layout;
 using Writure.Core.Model;
 using Writure.Core.Ports;
+using Writure.Core.Templates;
+using Writure.Desktop.PartEditor;
 using Writure.Infrastructure.Publishing;
 
 namespace Writure.Desktop.DocumentEditor;
@@ -36,6 +38,7 @@ public sealed class EditorWindow : Window
     private Point _dragStart;
     private bool _dragMoved;
     private readonly Dictionary<Guid, TextBox> _inputs = new();
+    private readonly Dictionary<(Guid PartId, Guid FieldId), TextBox> _fieldInputs = new();
     private readonly Button _undo = new() { Content = "元に戻す" };
     private readonly Button _redo = new() { Content = "やり直す" };
     private readonly Button _discardButton = new() { Content = "破棄して閉じる", IsVisible = false };
@@ -55,6 +58,9 @@ public sealed class EditorWindow : Window
         toolbar.Children.Add(publish);
         AddButton(toolbar, "＋本文", () => Insert(PartKind.Body));
         AddButton(toolbar, "＋見出し", () => Insert(PartKind.Heading));
+        var designer = new Button { Content = "パーツ制作", Margin = new Thickness(0, 0, 4, 4) };
+        designer.Click += async (_, _) => await DesignPartAsync();
+        toolbar.Children.Add(designer);
         AddButton(toolbar, "本文に変更", () => ChangeKind(PartKind.Body));
         AddButton(toolbar, "見出しに変更", () => ChangeKind(PartKind.Heading));
         AddButton(toolbar, "選択パーツを削除", Delete);
@@ -136,23 +142,36 @@ public sealed class EditorWindow : Window
         try
         {
             _inputs.Clear();
+            _fieldInputs.Clear();
             _rows.Clear();
             _parts.Children.Clear();
             _fixed.Children.Clear();
             foreach (var part in _session.Snapshot.Parts)
             {
                 var id = part.Id;
-                var input = new TextBox
+                Control input;
+                if (part.Template is { } reference)
                 {
-                    Text = part.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-                    Foreground = Brushes.Black, Background = Brushes.Transparent,
-                    BorderThickness = new Thickness(1), Padding = new Thickness(4),
-                    IsUndoEnabled = false
-                };
-                StylePart(input, part.Kind);
-                input.GotFocus += (_, _) => Select(id);
-                input.TextChanged += (_, _) => OnTextChanged(id, input);
-                _inputs.Add(id, input);
+                    var definition = _session.Snapshot.GetTemplate(reference);
+                    input = TemplateCanvas.Create(definition, e => definition.ResolveText(e, part),
+                        e => CreateFieldInput(part, definition, e));
+                    ToolTip.SetTip(input, definition.Name);
+                    input.PointerPressed += (_, _) => Select(id);
+                }
+                else
+                {
+                    var standard = new TextBox
+                    {
+                        Text = part.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+                        Foreground = Brushes.Black, Background = Brushes.Transparent,
+                        BorderThickness = new Thickness(1), Padding = new Thickness(4), IsUndoEnabled = false
+                    };
+                    StylePart(standard, part.Kind);
+                    standard.GotFocus += (_, _) => Select(id);
+                    standard.TextChanged += (_, _) => OnTextChanged(id, standard);
+                    _inputs.Add(id, standard);
+                    input = standard;
+                }
                 var row = new Grid { ColumnDefinitions = new ColumnDefinitions("26,*"), MinHeight = 36 };
                 var handle = new Border
                 {
@@ -173,7 +192,7 @@ public sealed class EditorWindow : Window
                 _rows.Add(id, row);
                 if (part.Placement is { } placement)
                 {
-                    row.Width = placement.Width * DipPerPoint;
+                    row.Width = placement.Width * DipPerPoint + (part.Template is null ? 0 : 26);
                     Canvas.SetLeft(row, placement.X * DipPerPoint);
                     Canvas.SetTop(row, placement.Y * DipPerPoint);
                     _fixed.Children.Add(row);
@@ -181,14 +200,18 @@ public sealed class EditorWindow : Window
             }
             ShowFlow(_session.Snapshot.Parts.Where(p => p.Placement is null)
                 .Select(p => p.Id).ToImmutableArray());
-            var target = focus.HasValue && _inputs.ContainsKey(focus.Value)
+            var target = focus.HasValue && _rows.ContainsKey(focus.Value)
                 ? focus.Value : _session.Snapshot.Parts[0].Id;
             Select(target);
             if (restoreFocus)
             {
-                var input = _inputs[target];
-                input.Focus();
-                input.CaretIndex = input.Text?.Length ?? 0;
+                var targetInput = _inputs.GetValueOrDefault(target) ??
+                    _fieldInputs.FirstOrDefault(p => p.Key.PartId == target).Value;
+                if (targetInput is not null)
+                {
+                    targetInput.Focus();
+                    targetInput.CaretIndex = targetInput.Text?.Length ?? 0;
+                }
             }
         }
         finally { _rendering = false; }
@@ -213,6 +236,13 @@ public sealed class EditorWindow : Window
         {
             var item = new MenuItem { Header = kind == PartKind.Body ? "本文" : "見出し" };
             item.Click += (_, _) => RunCommand(() => RenderParts(_session.InsertAfter(after, kind)));
+            menu.Items.Add(item);
+        }
+        foreach (var definition in _session.Snapshot.Definitions.GroupBy(t => t.Id)
+                     .Select(g => g.MaxBy(t => t.Version)!))
+        {
+            var item = new MenuItem { Header = definition.Name };
+            item.Click += (_, _) => RunCommand(() => RenderParts(_session.InsertTemplate(after, definition.Reference)));
             menu.Items.Add(item);
         }
         var button = new Button
@@ -254,7 +284,7 @@ public sealed class EditorWindow : Window
             }
             else
             {
-                var width = part.Placement?.Width ?? 180;
+                var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetTemplate(reference).Width : 180);
                 _freeCandidate = FreePlacement.Clamp(PaperSize.A4,
                     (point.X - _grabOffset.X) / DipPerPoint,
                     (point.Y - _grabOffset.Y) / DipPerPoint, width);
@@ -392,10 +422,59 @@ public sealed class EditorWindow : Window
 
     private void Select(Guid id)
     {
-        if (!_inputs.ContainsKey(id)) return;
+        if (!_rows.ContainsKey(id)) return;
         _selected = id;
+        foreach (var row in _rows)
+            if (row.Value.Children[0] is Border handle)
+                handle.Background = row.Key == id ? Brushes.LightSteelBlue : Brushes.Gainsboro;
         foreach (var pair in _inputs)
             pair.Value.BorderBrush = pair.Key == id ? Brushes.SteelBlue : Brushes.Transparent;
+    }
+
+    private TextBox CreateFieldInput(DocumentPart part, TemplateDefinition definition, TemplateElement element)
+    {
+        var key = (part.Id, element.Id);
+        var box = new TextBox
+        {
+            Text = definition.ResolveText(element, part), Watermark = element.FieldName,
+            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontSize = element.FontSize * DipPerPoint,
+            Foreground = TemplateCanvas.Brush(element.Color), Background = Brushes.Transparent,
+            FontWeight = element.Bold ? FontWeight.Bold : FontWeight.Normal,
+            Padding = new Thickness(0), BorderThickness = new Thickness(1), IsUndoEnabled = false
+        };
+        box.GotFocus += (_, _) => Select(part.Id);
+        box.TextChanged += (_, _) =>
+        {
+            if (_rendering || !_fieldInputs.TryGetValue(key, out var current) || current != box) return;
+            try
+            {
+                _session.ReplaceFieldText(part.Id, element.Id, box.Text ?? "");
+                _discardButton.IsVisible = false; UpdateState();
+            }
+            catch (Exception ex) { _status.Text = "入力欄を編集できません: " + ex.Message; }
+        };
+        _fieldInputs.Add(key, box);
+        return box;
+    }
+
+    private bool _designOpen;
+    private async Task DesignPartAsync()
+    {
+        if (_designOpen) return;
+        _designOpen = true;
+        try
+        {
+            CancelDrag(); FlushInputs();
+            var result = await new PartEditorWindow().ShowDialog<TemplateDefinition?>(this);
+            if (result is not null)
+            {
+                _session.RegisterTemplate(result);
+                RenderParts(_selected, false);
+                _status.Text = $"パーツ {result.Name} を登録しました。＋メニューから挿入できます。";
+            }
+        }
+        catch (Exception ex) { _status.Text = "パーツを登録できません: " + ex.Message; }
+        finally { _designOpen = false; UpdateState(); }
     }
 
     private void OnTextChanged(Guid id, TextBox input)
@@ -426,6 +505,8 @@ public sealed class EditorWindow : Window
     {
         foreach (var pair in _inputs)
             _session.ReplacePartText(pair.Key, pair.Value.Text ?? "");
+        foreach (var pair in _fieldInputs)
+            _session.ReplaceFieldText(pair.Key.PartId, pair.Key.FieldId, pair.Value.Text ?? "");
     }
 
     private void Insert(PartKind kind) => RunCommand(() =>

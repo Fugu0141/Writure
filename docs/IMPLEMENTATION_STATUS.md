@@ -1,4 +1,4 @@
-# Checkpoint 04 — IL and insertion
+# Checkpoint 05 — custom template editor (initial)
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -11,7 +11,7 @@ dotnet run --project src/Writure.Desktop
 dotnet test tests/Writure.Tests
 ```
 
-Checkpoint 01 commit 542d65d passed GitHub Actions on Windows, Linux and macOS (run 47113050060). Checkpoint 02 commit a3c617f passed GitHub Actions on Windows, Linux and macOS (run 47113732088). Checkpoint 03 commit 00b57fe passed GitHub Actions on Windows, Linux and macOS (run 47114465606). Checkpoint 04 adds IL tests. Windows interactive testing is not yet performed.
+Checkpoint 01 commit 542d65d passed GitHub Actions on Windows, Linux and macOS (run 47113050060). Checkpoint 02 commit a3c617f passed GitHub Actions on Windows, Linux and macOS (run 47113732088). Checkpoint 03 commit 00b57fe passed GitHub Actions on Windows, Linux and macOS (run 47114465606). Checkpoint 04 commit 9b05155 passed all three CI jobs (run 47115352735). Checkpoint 05 adds template tests. Windows interactive testing is not yet performed.
 
 ## Editing
 
@@ -31,11 +31,15 @@ The editor exposes insertion gaps before, between and after flowing parts. Each 
 
 IL OFF shows a free-placement outline while dragging, and on release stores fixed x/y coordinates and width relative to the printable area's top left (points). A newly fixed part has an initial 180 pt width. Fixed parts are overlays in document order, do not consume flow space, and may overlap intentionally. The IL toggle is session-only and does not move or convert anything; a fixed part can be explicitly returned to flow. Both preview and PDF honor fixed coordinates and refuse nonempty text that cannot fit. The editing surface still has native TextBoxes and insertion handles, so its precise text metrics differ from publication. Free-placement height and overlap feedback, drag auto-scroll, horizontal/multi-page IL, z-order controls, placement resizing and interactive Windows validation remain pending.
 
-## Storage format 3 (development)
+## Custom templates
+
+The Part Editor registers a named fixed-size root (points) and ordered text/rectangle children with numeric x/y/width/height, RGB color, font size and bold. Fixed text and named editable fields are separate. Numeric edits are applied explicitly; preview uses the draft canvas. Reorder buttons change z-order. Registration validates unique names and IDs, positive bounds and containment. Closing the dialog without registration does not mutate the project. The + insertion menu includes registered definitions, instances use stable definition/version and independent field values. Core history includes both definitions and instances. Publication uses ordered rectangle and text commands, checks text overflow without truncation, and includes actual field text in font coverage checks. The existing editor still has UI-specific metrics. Direct manipulation of element handles, sliders/live update, images/assets, adaptive root sizing, named trigger syntax, and updating existing definitions/instances are not implemented yet. The current draft editor is numeric, and preview is explicitly refreshed.
+
+## Storage format 4 (development)
 
 The entry file contains formatVersion, projectId and generation (GUID N format). Generation documents/document.json contains projectId, name, revision and an ordered parts array (id, kind numeric 0 body / 1 heading, text, optional placement with x/y/width in points). Invalid or duplicate IDs and unknown kinds are rejected. Snapshots are immutable; generation verification compares content structurally.
 
-Format 1 opens in memory as one literal body with a deterministic ID (project ID); explicit save writes format 3 and preserves the original generation. It does not rewrite the old document or interpret Markdown. Format 2 opens with all existing IDs and literal text, with flowing placement by default. Explicit save migrates to 3 and preserves the prior generation. Older binaries cannot open a format 3 entry. There is no automatic downgrade.
+Format 1 opens in memory as one literal body with a deterministic ID (project ID); explicit save writes format 4 and preserves the original generation. It does not rewrite the old document or interpret Markdown. Format 2 opens with all existing IDs and literal text, with flowing placement by default. Explicit save migrates to 4 and preserves the prior generation. Format 3 opens with existing placements intact. Format 4 adds templateDefinitions and optional template/fieldValues per part. Older binaries cannot open a format 4 entry. There is no automatic downgrade.
 
 The existing generation save, exclusive file handle, recent-index independence, and old-generation retention remain. No pruning/recovery UI or hostile-filesystem/power-loss guarantee. Save is synchronous.
 
@@ -48,4 +52,4 @@ The existing generation save, exclusive file handle, recent-index independence, 
 5. Insert at first/middle/last gaps. Drag across variable-height parts in IL ON, reverse direction, release and undo; cancel with Esc and pointer capture loss. Toggle OFF without moving; drag a part to a fixed location, save/reopen, compare preview/PDF, return to flow and undo.
 6. Inspect A4 surface at multiple DPI settings. Open publication preview and export PDF; compare page size, Japanese glyphs, selectable text, line positions, and missing-font/overflow handling. Confirm a failed export does not replace an existing PDF.
 
-S0 remains open (Windows IME/DPI, Japanese PDF extraction/embedding, licensing); S1 now has basic standard parts and history, but selection/IME, natural history and shared editor layout remain incomplete. S2 launcher/storage and initial single-page PDF are implemented provisionally; recovery UI pending. S3 has initial insertion gaps, vertical IL, free-placement overlay and undo; interactive validation and refinements remain open. S4–S7 remain open. No release criteria are waived.
+S0 remains open (Windows IME/DPI, Japanese PDF extraction/embedding, licensing); S1 now has basic standard parts and history, but selection/IME, natural history and shared editor layout remain incomplete. S2 launcher/storage and initial single-page PDF are implemented provisionally; recovery UI pending. S3 has initial insertion gaps, vertical IL, free-placement overlay and undo; interactive validation and refinements remain open. S4 has an initial text/rectangle template editor and reuse path; images, direct manipulation, sizing and validation remain open. S5–S7 remain open. No release criteria are waived.

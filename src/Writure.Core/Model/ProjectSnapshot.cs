@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
+using Writure.Core.Templates;
 
 namespace Writure.Core.Model;
 
@@ -15,15 +17,28 @@ public sealed record FixedPlacement(double X, double Y, double Width)
     }
 }
 
-public sealed record DocumentPart(Guid Id, PartKind Kind, string Text, FixedPlacement? Placement = null)
+public sealed record DocumentPart(Guid Id, PartKind Kind, string Text, FixedPlacement? Placement = null, TemplateReference? Template = null,
+    ImmutableArray<FieldValue>? FieldValues = null)
 {
     public static DocumentPart Create(PartKind kind = PartKind.Body, string text = "") =>
         new(Guid.NewGuid(), kind, text);
+
+    public bool ContentEquals(DocumentPart other) => Id == other.Id && Kind == other.Kind &&
+        Text == other.Text && Placement == other.Placement && Template == other.Template &&
+        (FieldValues is { } values ? other.FieldValues is { } rhs && values.SequenceEqual(rhs)
+            : other.FieldValues is null);
 }
 
 public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
-    ImmutableArray<DocumentPart> Parts)
+    ImmutableArray<DocumentPart> Parts, ImmutableArray<TemplateDefinition>? TemplateDefinitions = null)
 {
+    [JsonIgnore]
+    public ImmutableArray<TemplateDefinition> Definitions => TemplateDefinitions ?? [];
+
+    public TemplateDefinition GetTemplate(TemplateReference reference) =>
+        Definitions.FirstOrDefault(t => t.Id == reference.Id && t.Version == reference.Version)
+        ?? throw new InvalidDataException("参照先のパーツ定義がありません。");
+
     public static ProjectSnapshot Create(string name)
     {
         ProjectName.Validate(name);
@@ -39,6 +54,19 @@ public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
         ProjectName.Validate(Name);
         if (ProjectId == Guid.Empty || Revision < 0 || Parts.IsDefaultOrEmpty)
             throw new InvalidDataException("Invalid project snapshot.");
+        if (TemplateDefinitions is { IsDefault: true })
+            throw new InvalidDataException("Invalid template collection.");
+        var references = new HashSet<TemplateReference>();
+        var names = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        foreach (var definition in Definitions)
+        {
+            if (definition is null) throw new InvalidDataException("Missing template.");
+            definition.Validate();
+            if (!references.Add(definition.Reference) ||
+                (names.TryGetValue(definition.Name, out var existing) && existing != definition.Id))
+                throw new InvalidDataException("パーツ定義名または版が重複しています。");
+            names[definition.Name] = definition.Id;
+        }
         var ids = new HashSet<Guid>();
         foreach (var part in Parts)
         {
@@ -46,12 +74,19 @@ public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
                 !Enum.IsDefined(part.Kind) || part.Text is null)
                 throw new InvalidDataException("Invalid or duplicate document part.");
             part.Placement?.Validate();
+            if (part.Template is { } reference) GetTemplate(reference).ValidateInstance(part);
+            else if (part.FieldValues is not null) throw new InvalidDataException("Unexpected field values.");
         }
     }
 
     public bool ContentEquals(ProjectSnapshot other) =>
         ProjectId == other.ProjectId && Name == other.Name &&
-        Revision == other.Revision && Parts.SequenceEqual(other.Parts);
+        Revision == other.Revision && DocumentEquals(other);
+
+    public bool DocumentEquals(ProjectSnapshot other) =>
+        Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(p => p.First.ContentEquals(p.Second)) &&
+        Definitions.Length == other.Definitions.Length &&
+        Definitions.Zip(other.Definitions).All(p => p.First.ContentEquals(p.Second));
 }
 
 public static class ProjectName
