@@ -1,4 +1,4 @@
-# Checkpoint 05d — bounded dimension controls
+# Checkpoint 06a — named template input
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -11,7 +11,7 @@ dotnet run --project src/Writure.Desktop
 dotnet test tests/Writure.Tests
 ```
 
-Checkpoint 01 commit 542d65d passed GitHub Actions on Windows, Linux and macOS (run 47113050060). Checkpoint 02 commit a3c617f passed GitHub Actions on Windows, Linux and macOS (run 47113732088). Checkpoint 03 commit 00b57fe passed GitHub Actions on Windows, Linux and macOS (run 47114465606). Checkpoint 04 commit 9b05155 passed all three CI jobs (run 47115352735). Checkpoint 05 commit eb7ce6f passed all three CI jobs (run 47116270874). Checkpoint 05b final fix b22e969 passed all three CI jobs (run 47117382677). Checkpoint 05c final fix a5ed1ff passed GitHub Actions on all three OSes (run 47118390949). Windows interactive testing is not yet performed.
+Checkpoint 01 commit 542d65d passed GitHub Actions on Windows, Linux and macOS (run 47113050060). Checkpoint 02 commit a3c617f passed GitHub Actions on Windows, Linux and macOS (run 47113732088). Checkpoint 03 commit 00b57fe passed GitHub Actions on Windows, Linux and macOS (run 47114465606). Checkpoint 04 commit 9b05155 passed all three CI jobs (run 47115352735). Checkpoint 05 commit eb7ce6f passed all three CI jobs (run 47116270874). Checkpoint 05b final fix b22e969 passed all three CI jobs (run 47117382677). Checkpoint 05c final fix a5ed1ff passed GitHub Actions on all three OSes (run 47118390949). Checkpoint 05d commit 420777c passed all three CI jobs (run 47118934710). Windows interactive testing is not yet performed.
 
 ## Editing
 
@@ -41,6 +41,12 @@ Checkpoint 05d adds bidirectionally synchronized numeric fields and sliders for 
 
 Richer image editing, asset replacement/recovery UI, named triggers, definition version updates, and Windows interactive validation remain pending. Invalid draft edits do not replace the last valid preview; switching selection may discard an invalid field value.
 
+## Named template input (Checkpoint 06a)
+
+In a flowing body, typing a registered @Name and then one ASCII space expands that template in place, retaining the part ID and initializing its fields just as menu insertion does. Unknown names remain literal. Fixed bodies and existing template fields are not reinterpreted. For a completed or pasted invocation, select its body and choose the toolbar command 名前付き入力を変換. Accepted forms are @Note, @Note followed by a space and text (single-field template only), or @Note on the first line followed by field-name << value lines. Names are case-insensitive and omitted fields retain their defaults. Within values, backslash-n means newline and double backslash means a literal backslash; unknown escapes remain literal. Invalid names, duplicate fields, mixed shorthand/named syntax and malformed lines report an error without replacing the source text. A conversion is one undo entry. No storage change is necessary: converted instances use the existing field values and definition references.
+
+The exact live prefix is provisional and Windows IME/caret behavior is still unverified; multiline input is explicitly converted to avoid reinterpreting pasted or partially typed text. Default field selection for multi-field templates, custom trigger mappings, completion suggestions, placeholder settings, and definition version editing remain pending.
+
 ## Storage format 6 (development)
 
 The entry file contains formatVersion, projectId and generation (GUID N format). Generation documents/document.json contains projectId, name, revision and an ordered parts array (id, kind numeric 0 body / 1 heading, text, optional placement with x/y/width in points). Invalid or duplicate IDs and unknown kinds are rejected. Snapshots are immutable; generation verification compares content structurally.
@@ -58,4 +64,4 @@ The existing generation save, exclusive file handle, recent-index independence, 
 5. Insert at first/middle/last gaps. Drag across variable-height parts in IL ON, reverse direction, release and undo; cancel with Esc and pointer capture loss. Toggle OFF without moving; drag a part to a fixed location, save/reopen, compare preview/PDF, return to flow and undo.
 6. Inspect A4 surface at multiple DPI settings. Open publication preview and export PDF; compare page size, Japanese glyphs, selectable text, line positions, and missing-font/overflow handling. Confirm a failed export does not replace an existing PDF.
 
-S0 remains open (Windows IME/DPI, Japanese PDF extraction/embedding, licensing); S1 now has basic standard parts and history, but selection/IME, natural history and shared editor layout remain incomplete. S2 launcher/storage and initial single-page PDF are implemented provisionally; recovery UI pending. S3 has initial insertion gaps, vertical IL, free-placement overlay and undo; interactive validation and refinements remain open. S4 has text/rectangle/image elements, direct geometry editing, live numeric preview and reuse; adaptive sizing is now implemented provisionally; interactive validation remains open. S5–S7 remain open. No release criteria are waived.
+S0 remains open (Windows IME/DPI, Japanese PDF extraction/embedding, licensing); S1 now has basic standard parts and history, but selection/IME, natural history and shared editor layout remain incomplete. S2 launcher/storage and initial single-page PDF are implemented provisionally; recovery UI pending. S3 has initial insertion gaps, vertical IL, free-placement overlay and undo; interactive validation and refinements remain open. S4 has text/rectangle/image elements, direct geometry editing, live numeric preview and reuse; adaptive sizing is now implemented provisionally; interactive validation remains open. S5 has initial named template invocation; custom rules and remaining template management are open. S6–S7 remain open. No release criteria are waived.
