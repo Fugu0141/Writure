@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
 using Writure.Core.Templates;
+using Writure.Core.Input;
 
 namespace Writure.Core.Model;
 
@@ -30,10 +31,14 @@ public sealed record DocumentPart(Guid Id, PartKind Kind, string Text, FixedPlac
 }
 
 public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
-    ImmutableArray<DocumentPart> Parts, ImmutableArray<TemplateDefinition>? TemplateDefinitions = null)
+    ImmutableArray<DocumentPart> Parts, ImmutableArray<TemplateDefinition>? TemplateDefinitions = null,
+    ImmutableArray<InputRule>? InputRuleOverrides = null)
 {
     [JsonIgnore]
     public ImmutableArray<TemplateDefinition> Definitions => TemplateDefinitions ?? [];
+
+    [JsonIgnore]
+    public ImmutableArray<InputRule> RuleOverrides => InputRuleOverrides ?? [];
 
     public TemplateDefinition GetTemplate(TemplateReference reference) =>
         Definitions.FirstOrDefault(t => t.Id == reference.Id && t.Version == reference.Version)
@@ -67,6 +72,7 @@ public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
                 throw new InvalidDataException("パーツ定義名または版が重複しています。");
             names[definition.Name] = definition.Id;
         }
+        InputRules.Validate(this);
         var ids = new HashSet<Guid>();
         foreach (var part in Parts)
         {
@@ -86,7 +92,8 @@ public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
     public bool DocumentEquals(ProjectSnapshot other) =>
         Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(p => p.First.ContentEquals(p.Second)) &&
         Definitions.Length == other.Definitions.Length &&
-        Definitions.Zip(other.Definitions).All(p => p.First.ContentEquals(p.Second));
+        Definitions.Zip(other.Definitions).All(p => p.First.ContentEquals(p.Second)) &&
+        RuleOverrides.SequenceEqual(other.RuleOverrides);
 }
 
 public static class ProjectName

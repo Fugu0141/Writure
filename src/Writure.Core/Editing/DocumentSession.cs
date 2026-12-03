@@ -39,7 +39,7 @@ public sealed class DocumentSession
         if (previous.Template is not null) throw new InvalidOperationException("自作パーツは入力欄を編集してください。");
         var next = interpretTrigger && NamedInput.IsLivePrefix(previous, text, Snapshot)
             ? NamedInput.Convert(previous, text, Snapshot)
-            : interpretTrigger ? StandardInput.Apply(previous, text) : previous with { Text = text };
+            : interpretTrigger ? StandardInput.Apply(previous, text, Snapshot) : previous with { Text = text };
         if (next != previous) Apply(Snapshot.Parts.SetItem(index, next));
         return next;
     }
@@ -53,6 +53,15 @@ public sealed class DocumentSession
         Apply(Snapshot.Parts.SetItem(index, next));
         return next;
     }
+
+    public void SetInputRule(InputRule rule, bool replaceExisting = false) =>
+        ReplaceInputRules(InputRules.Set(Snapshot, rule, replaceExisting));
+
+    public void RemoveInputRule(string token) =>
+        ReplaceInputRules(InputRules.Remove(Snapshot, token));
+
+    public void ReplaceInputRules(ImmutableArray<InputRule> overrides) =>
+        ApplySnapshot(Snapshot with { InputRuleOverrides = overrides });
 
     public Guid InsertAfter(Guid? after, PartKind kind)
     {

@@ -2,14 +2,24 @@ using Writure.Core.Model;
 
 namespace Writure.Core.Input;
 
-// Only the exact prefix typed into an empty body is recognized at this checkpoint.
-// Existing text, pasted longer strings, and headings are not reinterpreted.
+// Convert only a complete prefix followed by one ASCII space in a flowing body.
+// A pasted longer string remains literal.
 public static class StandardInput
 {
-    public static DocumentPart Apply(DocumentPart previous, string text)
+    public static DocumentPart Apply(DocumentPart previous, string text, ProjectSnapshot snapshot)
     {
-        if (previous.Kind == PartKind.Body && previous.Text == "#" && text == "# ")
-            return previous with { Kind = PartKind.Heading, Text = "" };
+        if (previous.Kind == PartKind.Body && previous.Template is null && previous.Placement is null &&
+            text == previous.Text + " ")
+        {
+            var rule = InputRules.Effective(snapshot).FirstOrDefault(r => r.Token == previous.Text);
+            if (rule is not null)
+            {
+                if (rule.TemplateId is not Guid id)
+                    return previous with { Kind = PartKind.Heading, Text = "" };
+                var definition = snapshot.Definitions.Where(d => d.Id == id).MaxBy(d => d.Version)!;
+                return previous with { Text = "", Template = definition.Reference, FieldValues = definition.DefaultFields() };
+            }
+        }
         return previous with { Text = text };
     }
 }

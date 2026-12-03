@@ -6,7 +6,7 @@ namespace Writure.Infrastructure.Storage;
 public sealed class JsonProjectStore : IProjectStore
 {
     public const string Extension = ".writure";
-    private const int FormatVersion = 6;
+    private const int FormatVersion = 7;
 
     private sealed record Manifest(int FormatVersion, Guid ProjectId, string Generation);
     private sealed record LegacyDocument(Guid ProjectId, string Name, long Revision, string Text);
@@ -66,7 +66,7 @@ public sealed class JsonProjectStore : IProjectStore
     {
         AtomicJson.RejectLinks(path);
         var manifest = AtomicJson.Read<Manifest>(path);
-        if (manifest.FormatVersion is not (1 or 2 or 3 or 4 or 5 or FormatVersion) || manifest.ProjectId == Guid.Empty ||
+        if (manifest.FormatVersion is not (1 or 2 or 3 or 4 or 5 or 6 or FormatVersion) || manifest.ProjectId == Guid.Empty ||
             !Guid.TryParseExact(manifest.Generation, "N", out var generation) ||
             generation == Guid.Empty)
             throw new InvalidDataException("未対応の形式または破損したプロジェクトです。");
@@ -85,6 +85,8 @@ public sealed class JsonProjectStore : IProjectStore
             snapshot = ProjectSnapshot.FromLegacy(document.ProjectId, document.Name, document.Revision, document.Text);
         }
         else snapshot = AtomicJson.Read<ProjectSnapshot>(path);
+        if (manifest.FormatVersion < 7 && snapshot.InputRuleOverrides is not null)
+            throw new InvalidDataException("旧形式に新しい入力規則が含まれています。");
         snapshot.Validate();
         if (snapshot.ProjectId != manifest.ProjectId)
             throw new InvalidDataException("Project ID mismatch.");

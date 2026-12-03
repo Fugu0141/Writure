@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Writure.Core.Editing;
 using Writure.Core.IL;
+using Writure.Core.Input;
 using Writure.Core.Layout;
 using Writure.Core.Model;
 using Writure.Core.Ports;
@@ -65,6 +66,9 @@ public sealed class EditorWindow : Window
         var designer = new Button { Content = "パーツ制作", Margin = new Thickness(0, 0, 4, 4) };
         designer.Click += async (_, _) => await DesignPartAsync();
         toolbar.Children.Add(designer);
+        var rules = new Button { Content = "入力規則", Margin = new Thickness(0, 0, 4, 4) };
+        rules.Click += async (_, _) => await EditInputRulesAsync();
+        toolbar.Children.Add(rules);
         AddButton(toolbar, "名前付き入力を変換", ConvertNamedInput);
         AddButton(toolbar, "本文に変更", () => ChangeKind(PartKind.Body));
         AddButton(toolbar, "見出しに変更", () => ChangeKind(PartKind.Heading));
@@ -130,7 +134,7 @@ public sealed class EditorWindow : Window
             }
         };
         Closed += (_, _) => { _imageCache.Dispose(); _lease.Dispose(); };
-        _status.Text = warning ?? "紙面を直接編集できます。# + 半角スペースで見出し、@パーツ名 + 半角スペースで自作パーツに変換。";
+        _status.Text = warning ?? "紙面を直接編集できます。入力規則または @パーツ名 + 半角スペースでパーツに変換。";
         RenderParts(null, false);
     }
 
@@ -490,6 +494,29 @@ public sealed class EditorWindow : Window
         }
     }
 
+    private bool _rulesOpen;
+    private async Task EditInputRulesAsync()
+    {
+        if (_rulesOpen) return;
+        _rulesOpen = true;
+        try
+        {
+            CancelDrag(); FlushInputs();
+            var revision = _session.Snapshot.Revision;
+            var result = await new InputRulesWindow(_session.Snapshot)
+                .ShowDialog<ImmutableArray<InputRule>?>(this);
+            if (result is { } overrides)
+            {
+                if (_session.Snapshot.Revision != revision)
+                    throw new InvalidOperationException("文書が変更されました。入力規則を開き直してください。");
+                _session.ReplaceInputRules(overrides);
+                _status.Text = "入力規則を適用しました。既存パーツは変更されません。";
+            }
+        }
+        catch (Exception ex) { _status.Text = "入力規則を更新できません: " + ex.Message; }
+        finally { _rulesOpen = false; UpdateState(); }
+    }
+
     private bool _designOpen;
     private async Task DesignPartAsync()
     {
@@ -528,7 +555,7 @@ public sealed class EditorWindow : Window
             if (result.Template is not null)
             {
                 RenderParts(id);
-                _status.Text = "名前付きパーツを展開しました。";
+                _status.Text = "パーツを展開しました。";
                 _discardButton.IsVisible = false;
                 UpdateState();
                 return;
