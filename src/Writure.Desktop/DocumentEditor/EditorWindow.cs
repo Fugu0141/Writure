@@ -65,6 +65,7 @@ public sealed class EditorWindow : Window
         var designer = new Button { Content = "パーツ制作", Margin = new Thickness(0, 0, 4, 4) };
         designer.Click += async (_, _) => await DesignPartAsync();
         toolbar.Children.Add(designer);
+        AddButton(toolbar, "名前付き入力を変換", ConvertNamedInput);
         AddButton(toolbar, "本文に変更", () => ChangeKind(PartKind.Body));
         AddButton(toolbar, "見出しに変更", () => ChangeKind(PartKind.Heading));
         AddButton(toolbar, "選択パーツを削除", Delete);
@@ -129,7 +130,7 @@ public sealed class EditorWindow : Window
             }
         };
         Closed += (_, _) => { _imageCache.Dispose(); _lease.Dispose(); };
-        _status.Text = warning ?? "紙面を直接編集できます。空の本文に # と半角スペースで見出しに変換。";
+        _status.Text = warning ?? "紙面を直接編集できます。# + 半角スペースで見出し、@パーツ名 + 半角スペースで自作パーツに変換。";
         RenderParts(null, false);
     }
 
@@ -509,7 +510,7 @@ public sealed class EditorWindow : Window
                         throw new InvalidDataException("画像素材の識別子が一致しません。");
                 _session.RegisterTemplate(definition);
                 RenderParts(_selected, false);
-                _status.Text = $"パーツ {definition.Name} を登録しました。＋メニューから挿入できます。";
+                _status.Text = $"パーツ {definition.Name} を登録しました。＋メニューまたは @パーツ名 で挿入できます。";
             }
         }
         catch (Exception ex) { _status.Text = "パーツを登録できません: " + ex.Message; }
@@ -524,6 +525,14 @@ public sealed class EditorWindow : Window
         {
             var text = input.Text ?? "";
             var result = _session.ReplacePartText(id, text, interpretTrigger: true);
+            if (result.Template is not null)
+            {
+                RenderParts(id);
+                _status.Text = "名前付きパーツを展開しました。";
+                _discardButton.IsVisible = false;
+                UpdateState();
+                return;
+            }
             if (result.Text != text)
             {
                 input.Text = result.Text;
@@ -547,6 +556,14 @@ public sealed class EditorWindow : Window
         foreach (var pair in _fieldInputs)
             _session.ReplaceFieldText(pair.Key.PartId, pair.Key.FieldId, pair.Value.Text ?? "");
     }
+
+    private void ConvertNamedInput() => RunCommand(() =>
+    {
+        if (_selected is not Guid id) return;
+        _session.ConvertNamedInput(id);
+        RenderParts(id);
+        _status.Text = "名前付きパーツを展開しました。";
+    });
 
     private void Insert(PartKind kind) => RunCommand(() =>
         RenderParts(_session.InsertAfter(_selected, kind)));
