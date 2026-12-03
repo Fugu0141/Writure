@@ -17,8 +17,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet test tests/Writure.Tests/Writure.Tests.csproj -c Release
-      - if: runner.os == 'Windows'
-        run: dotnet build src/Writure.Desktop/Writure.Desktop.csproj -c Release
+      - run: dotnet build src/Writure.Desktop/Writure.Desktop.csproj -c Release
 
   windows-portable:
     # Development artifact only. Never publish a release/tag from CI.

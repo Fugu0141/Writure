@@ -6,13 +6,14 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Writure.Core.Layout;
+using Writure.Core.Editing;
 using Writure.Core.Model;
 using Writure.Core.Ports;
 using Writure.Infrastructure.Publishing;
 
 namespace Writure.Desktop.DocumentEditor;
 
-// Optional, read-only physical-page view. It never owns or replaces input controls.
+// Shared physical-page workspace: compact inspector or central page canvas.
 internal sealed class PageInspector : Border, IDisposable
 {
     private readonly IImageAssets _assets;
@@ -25,6 +26,10 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly Canvas _editLayer = new() { ClipToBounds = true };
     private readonly CheckBox _editMode = new() { Content = "紙面編集（試作）" };
     private PageEditOverlay? _overlay;
+    private bool _central;
+    private readonly Grid _pageSurface = new();
+    private readonly TextBlock _heading = new() { FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _linkHeading = new() { TextWrapping = TextWrapping.Wrap };
     public bool IsEditing => _overlay is not null;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(800) };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
@@ -63,18 +68,32 @@ internal sealed class PageInspector : Border, IDisposable
         nav.Children.Add(_previous); nav.Children.Add(_pageLabel); nav.Children.Add(_next);
         nav.Children.Add(refresh);
         var body = new StackPanel { Spacing = 6 };
-        body.Children.Add(new TextBlock { Text = "出版時のページ構成（文字をクリックして編集位置へ）", FontWeight = FontWeight.Bold });
+        _heading.Text = "出版時のページ構成（文字をクリックして編集位置へ）";
+        body.Children.Add(_heading);
         body.Children.Add(nav); body.Children.Add(_editMode); body.Children.Add(_status);
-        var pageSurface = new Grid();
-        pageSurface.Children.Add(_image);
-        pageSurface.Children.Add(_editLayer);
+        _pageSurface.Children.Add(_image);
+        _pageSurface.Children.Add(_editLayer);
         _editLayer.IsHitTestVisible = false;
         _editLayer.SizeChanged += (_, _) => PositionOverlay();
-        body.Children.Add(pageSurface);
-        body.Children.Add(new TextBlock { Text = "このページのパーツ（クリックで編集へ）", TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(_pageSurface);
+        _linkHeading.Text = "このページのパーツ（クリックで編集へ）";
+        body.Children.Add(_linkHeading);
         body.Children.Add(_links);
         Child = new ScrollViewer { Content = body };
         _timer.Tick += async (_, _) => { _timer.Stop(); await RefreshAsync(); };
+    }
+
+    public void SetPresentation(bool central)
+    {
+        if (IsEditing) throw new InvalidOperationException("紙面編集を反映または取り消してください。");
+        _central = central;
+        _image.MaxHeight = central ? 1123 : 480;
+        _pageSurface.MaxWidth = central ? 794 : double.PositiveInfinity;
+        _editMode.IsVisible = !central;
+        _heading.Text = central ? "組版紙面（試作）：文字をクリックして編集" : "出版時のページ構成（文字をクリックして編集位置へ）";
+        _linkHeading.Text = central ? "このページの入力欄・連続編集への移動" : "このページのパーツ（クリックで編集へ）";
+        ToolTip.SetTip(_image, central ? "文字をクリックして紙面編集を開始" : "文字をクリックすると原文の入力位置へ移動します。");
+        if (IsCurrent) UpdateNavigation();
     }
 
     public void SetOpen(bool open, ProjectSnapshot snapshot, Guid? selected)
@@ -191,7 +210,7 @@ internal sealed class PageInspector : Border, IDisposable
             var point = PageHitTesting.FromUniformImage(position.X, position.Y, _image.Bounds.Width, _image.Bounds.Height,
                 _bitmap.PixelSize.Width, _bitmap.PixelSize.Height, PreparedPublication.PreviewPixelsPerPoint);
             if (point is not { } paper || _publication.HitTestText(_page, paper) is not { } target) return;
-            if (_editMode.IsChecked == true) BeginOverlay(snapshot, target, position.Y);
+            if (_central || _editMode.IsChecked == true) BeginOverlay(snapshot, target, position.Y);
             else _jumpText(snapshot, target);
             e.Handled = true;
         }
@@ -221,7 +240,7 @@ internal sealed class PageInspector : Border, IDisposable
         var height = _editLayer.Bounds.Height;
         if (width <= 0 || height <= 0) return;
         overlay.Width = Math.Max(1, width - 8);
-        overlay.Height = Math.Min(210, height);
+        overlay.Height = Math.Min(_central ? 320 : 210, height);
         Canvas.SetLeft(overlay, 4);
         Canvas.SetTop(overlay, Math.Clamp(overlay.AnchorY - 24, 0, Math.Max(0, height - overlay.Height)));
     }
@@ -241,7 +260,7 @@ internal sealed class PageInspector : Border, IDisposable
     {
         _overlay = null;
         _editLayer.Children.Clear(); _editLayer.IsHitTestVisible = false;
-        _editMode.IsEnabled = true;
+        _editMode.IsEnabled = !_central;
         _editingChanged(false);
         _layoutChanged(null, null);
         _status.Text = "再組版待ち";
@@ -283,7 +302,7 @@ internal sealed class PageInspector : Border, IDisposable
             var raw = part.FieldValues is { } fields ? string.Join(" ", fields.Select(f => f.Text)) : part.Text;
             var summary = raw.Replace('\n', ' ').Replace('\r', ' ');
             if (summary.Length > 36) summary = summary[..36] + "…";
-            var button = new Button { Content = (idOnPage == _selected ? "● " : "") + name + ": " + summary };
+            var button = new Button { Content = (_central ? "連続編集: " : "") + (idOnPage == _selected ? "● " : "") + name + ": " + summary };
             button.Click += (_, _) => { if (IsCurrent) _jump(idOnPage); };
             _links.Children.Add(button);
             foreach (var target in _index.TextTargets(_page).Where(t => t.PartId == idOnPage)
@@ -292,7 +311,17 @@ internal sealed class PageInspector : Border, IDisposable
                 var capturedSnapshot = _rendered;
                 var preview = target.Preview.Length > 24 ? target.Preview[..24] + "…" : target.Preview;
                 var edit = new Button { Content = $"このページの入力位置: {preview}", Margin = new Thickness(12, 0, 0, 0) };
-                edit.Click += (_, _) => { if (IsCurrent) _jumpText(capturedSnapshot, target); };
+                edit.Click += (_, _) =>
+                {
+                    if (!IsCurrent || IsEditing) return;
+                    try
+                    {
+                        if (_central || _editMode.IsChecked == true)
+                            BeginOverlay(capturedSnapshot, target, _pageSurface.Bounds.Height / 2);
+                        else _jumpText(capturedSnapshot, target);
+                    }
+                    catch (Exception ex) { _status.Text = "入力位置を指定できません: " + ex.Message; }
+                };
                 _links.Children.Add(edit);
             }
         }

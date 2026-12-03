@@ -37,6 +37,21 @@ public sealed class PageEditDraftTests
     }
 
     [Fact]
+    public void UnchangedDraftDoesNotAddHistoryAndInvalidOffsetIsRejected()
+    {
+        var session = new DocumentSession(ProjectSnapshot.Create("Book"));
+        var id = session.Snapshot.Parts[0].Id;
+        var initial = session.Snapshot;
+        var draft = new PageEditDraft(initial, new(id, null, 0, ""));
+        draft.Apply(session, "");
+        Assert.Same(initial, session.Snapshot);
+        Assert.False(session.CanUndo);
+        Assert.False(session.IsDirty);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PageEditDraft(initial, new(id, null, 1, "")));
+        Assert.Throws<InvalidOperationException>(() => new PageEditDraft(initial, new(Guid.NewGuid(), null, 0, "")));
+    }
+
+    [Fact]
     public void TemplateDraftEditsOnlyChosenFieldAndRejectsNonField()
     {
         var session = new DocumentSession(ProjectSnapshot.Create("Book"));

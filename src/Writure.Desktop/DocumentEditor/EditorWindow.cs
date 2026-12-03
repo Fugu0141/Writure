@@ -23,6 +23,10 @@ public sealed class EditorWindow : Window
     private readonly TemplateImageCache _imageCache;
     private readonly DocumentSession _session;
     private readonly PageInspector _pageInspector;
+    private readonly CheckBox _pageToggle = new() { Content = "ページ構成" };
+    private readonly CheckBox _paperToggle = new() { Content = "組版紙面で執筆（試作）" };
+    private readonly ScrollViewer _nativeScroll;
+    private bool _centralPage;
     private ProjectSnapshot? _pageLabelSnapshot;
     private PagePartIndex? _pageLabels;
     private readonly RecoveryController _recovery;
@@ -81,13 +85,10 @@ public sealed class EditorWindow : Window
         var publish = new Button { Content = "出版プレビュー / PDF", Margin = new Thickness(0, 0, 4, 4) };
         publish.Click += async (_, _) => await PreviewAsync();
         toolbar.Children.Add(publish);
-        var pageToggle = new CheckBox { Content = "ページ構成" };
-        pageToggle.Click += (_, _) =>
-        {
-            if (_pageInspector.IsEditing) { pageToggle.IsChecked = true; _status.Text = "紙面編集を反映または取り消してください。"; return; }
-            _pageInspector.SetOpen(pageToggle.IsChecked == true, _session.Snapshot, _selected);
-        };
-        toolbar.Children.Add(pageToggle);
+        _pageToggle.Click += (_, _) => ChangeWorkspace(false, _pageToggle.IsChecked == true);
+        _paperToggle.Click += (_, _) => ChangeWorkspace(_paperToggle.IsChecked == true, _pageToggle.IsChecked == true);
+        toolbar.Children.Add(_pageToggle);
+        toolbar.Children.Add(_paperToggle);
         AddButton(toolbar, "＋本文", () => Insert(PartKind.Body));
         AddButton(toolbar, "＋見出し", () => Insert(PartKind.Heading));
         var designer = new Button { Content = "パーツ制作", Margin = new Thickness(0, 0, 4, 4) };
@@ -155,7 +156,7 @@ public sealed class EditorWindow : Window
             VerticalAlignment = VerticalAlignment.Top,
             Child = _surface
         };
-        var scroll = new ScrollViewer
+        _nativeScroll = new ScrollViewer
         {
             Content = paper,
             Background = new SolidColorBrush(Color.Parse("#E4E7EB")),
@@ -164,11 +165,11 @@ public sealed class EditorWindow : Window
         };
         var root = new Grid { Margin = new Thickness(12), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         root.Children.Add(toolbar);
-        var editorArea = new DockPanel { LastChildFill = true };
+        var editorArea = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         _pageInspector.Width = 280;
-        DockPanel.SetDock(_pageInspector, Dock.Right);
+        Grid.SetColumn(_pageInspector, 1);
+        editorArea.Children.Add(_nativeScroll);
         editorArea.Children.Add(_pageInspector);
-        editorArea.Children.Add(scroll);
         Grid.SetRow(editorArea, 1); root.Children.Add(editorArea);
         var footer = new StackPanel { Spacing = 4 };
         footer.Children.Add(_suggestions); footer.Children.Add(_status); footer.Children.Add(_recoveryStatus);
@@ -202,6 +203,51 @@ public sealed class EditorWindow : Window
         RenderParts(null, false);
     }
 
+    private void ChangeWorkspace(bool central, bool inspectorOpen)
+    {
+        if (_pageInspector.IsEditing)
+        {
+            _paperToggle.IsChecked = _centralPage;
+            _pageToggle.IsChecked = _pageInspector.IsVisible && !_centralPage;
+            _status.Text = "紙面編集を反映または取り消してください。";
+            return;
+        }
+        try
+        {
+            CancelDrag(); FlushInputs();
+            SetWorkspace(central, inspectorOpen);
+        }
+        catch (Exception ex)
+        {
+            _paperToggle.IsChecked = _centralPage;
+            _pageToggle.IsChecked = _pageInspector.IsVisible && !_centralPage;
+            _status.Text = "画面を切り替えられません: " + ex.Message;
+        }
+    }
+
+    private void SetWorkspace(bool central, bool inspectorOpen)
+    {
+        if (_pageInspector.IsEditing) throw new InvalidOperationException("紙面編集を反映または取り消してください。");
+        _centralPage = central;
+        _paperToggle.IsChecked = central;
+        _pageToggle.IsChecked = !central && inspectorOpen;
+        _pageToggle.IsEnabled = !central;
+        _nativeScroll.IsVisible = !central;
+        Grid.SetColumn(_pageInspector, central ? 0 : 1);
+        Grid.SetColumnSpan(_pageInspector, central ? 2 : 1);
+        _pageInspector.Width = central ? double.NaN : 280;
+        _pageInspector.SetPresentation(central);
+        _pageInspector.SetOpen(central || inspectorOpen, _session.Snapshot, _selected);
+        _status.Text = central
+            ? "組版紙面モード：文字をクリックして編集。新規パーツやIL操作は連続編集画面で行えます。"
+            : "連続編集モード";
+    }
+
+    private void ReturnToNativeForInput()
+    {
+        if (_centralPage) SetWorkspace(false, true);
+    }
+
     private static void AddButton(Panel panel, string label, Action action)
     {
         var button = new Button { Content = label, Margin = new Thickness(0, 0, 4, 4) };
@@ -211,6 +257,7 @@ public sealed class EditorWindow : Window
 
     private void RenderParts(Guid? focus, bool restoreFocus = true)
     {
+        if (restoreFocus) ReturnToNativeForInput();
         _rendering = true;
         try
         {
@@ -634,7 +681,9 @@ public sealed class EditorWindow : Window
         CancelDrag(); FlushInputs();
         if (!ReferenceEquals(snapshot, _session.Snapshot))
             throw new InvalidOperationException("文書が変更されています。再組版してください。");
-        return new PageEditDraft(snapshot, target);
+        var draft = new PageEditDraft(snapshot, target);
+        Select(target.PartId);
+        return draft;
     }
 
     private void ApplyPageEdit(PageEditDraft draft, string text)
@@ -659,6 +708,7 @@ public sealed class EditorWindow : Window
             _status.Text = "入力状態が変更されています。再組版してから移動してください。";
             return;
         }
+        ReturnToNativeForInput();
         Select(part.Id);
         if (!input.Focus()) return;
         input.SelectionStart = target.Start;
@@ -671,6 +721,7 @@ public sealed class EditorWindow : Window
     private void JumpToPart(Guid id)
     {
         if (!_rows.TryGetValue(id, out var row)) return;
+        ReturnToNativeForInput();
         Select(id);
         var input = _inputs.GetValueOrDefault(id) ?? _fieldInputs.FirstOrDefault(p => p.Key.PartId == id).Value;
         if (input is not null) input.Focus();
