@@ -57,6 +57,43 @@ public sealed class PublishingTests
     }
 
     [Fact]
+    public void LongCustomTemplateExportsAllPagesWithoutChangingLogicalFields()
+    {
+        var definition = new Writure.Core.Templates.TemplateDefinition(Guid.NewGuid(), 1, "Note", 200, 30,
+            [new(Guid.NewGuid(), Writure.Core.Templates.ElementKind.Rectangle, 0, 0, 200, 30, 0xffeeeeee, "", null),
+             new(Guid.NewGuid(), Writure.Core.Templates.ElementKind.Text, 5, 5, 180, 20, 0xff000000, "", "body",
+                 Sizing: Writure.Core.Templates.TextSizing.WrapGrow)]);
+        var session = new Writure.Core.Editing.DocumentSession(ProjectSnapshot.Create("Book"));
+        session.RegisterTemplate(definition);
+        var id = session.InsertTemplate(null, definition.Reference);
+        var original = string.Join("\n", Enumerable.Repeat("Hello Writure", 150));
+        session.ReplaceFieldText(id, definition.Elements[1].Id, original);
+        var snapshot = session.Snapshot;
+        using var publication = PreparedPublication.Create(snapshot);
+        Assert.True(publication.Pages.Length > 1);
+        Assert.Equal(150, publication.Pages.Sum(p => p.Lines.Length));
+        Assert.All(publication.Pages.SelectMany(p => p.Lines), l => Assert.Equal(id, l.PartId));
+        Assert.All(publication.Pages, p => Assert.Single(p.Commands.OfType<Writure.Core.Layout.DrawRectangle>()));
+        Assert.Equal(original, string.Join("\n", publication.Pages.SelectMany(p => p.Lines).Select(l => l.Text)));
+        var dir = RealTemp();
+        try
+        {
+            var path = Path.Combine(dir, "custom.pdf");
+            publication.ExportPdf(path);
+            var pdf = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path));
+            Assert.Equal(publication.Pages.Length,
+                System.Text.RegularExpressions.Regex.Matches(pdf, @"/Type\s*/Page\b").Count);
+            Assert.Same(snapshot, session.Snapshot);
+            session.ReplaceFieldText(id, definition.Elements[1].Id, "short");
+            using var shorter = PreparedPublication.Create(session.Snapshot);
+            Assert.Single(shorter.Pages);
+            Assert.True(session.Undo());
+            Assert.Equal(original, session.Snapshot.Parts[0].FieldValues!.Value[0].Text);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void FailedDestinationLeavesExistingFileIntact()
     {
         using var publication = PreparedPublication.Create(ProjectSnapshot.Create("Book"));
