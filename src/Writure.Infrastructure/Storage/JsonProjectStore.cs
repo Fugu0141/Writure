@@ -6,7 +6,7 @@ namespace Writure.Infrastructure.Storage;
 public sealed class JsonProjectStore : IProjectStore
 {
     public const string Extension = ".writure";
-    private const int FormatVersion = 2;
+    private const int FormatVersion = 3;
 
     private sealed record Manifest(int FormatVersion, Guid ProjectId, string Generation);
     private sealed record LegacyDocument(Guid ProjectId, string Name, long Revision, string Text);
@@ -66,7 +66,7 @@ public sealed class JsonProjectStore : IProjectStore
     {
         AtomicJson.RejectLinks(path);
         var manifest = AtomicJson.Read<Manifest>(path);
-        if (manifest.FormatVersion is not (1 or FormatVersion) || manifest.ProjectId == Guid.Empty ||
+        if (manifest.FormatVersion is not (1 or 2 or FormatVersion) || manifest.ProjectId == Guid.Empty ||
             !Guid.TryParseExact(manifest.Generation, "N", out var generation) ||
             generation == Guid.Empty)
             throw new InvalidDataException("未対応の形式または破損したプロジェクトです。");

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -5,6 +6,8 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Writure.Core.Editing;
+using Writure.Core.IL;
+using Writure.Core.Layout;
 using Writure.Core.Model;
 using Writure.Core.Ports;
 using Writure.Infrastructure.Publishing;
@@ -16,7 +19,22 @@ public sealed class EditorWindow : Window
     private readonly IProjectLease _lease;
     private readonly DocumentSession _session;
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel _parts = new() { Spacing = 10 };
+    private const double DipPerPoint = 96.0 / 72;
+    private const double GapHeight = 24;
+    private readonly StackPanel _parts = new() { VerticalAlignment = VerticalAlignment.Top };
+    private readonly Grid _surface = new();
+    private readonly Canvas _fixed = new();
+    private readonly Dictionary<Guid, Grid> _rows = new();
+    private readonly CheckBox _ilToggle = new() { Content = "IL", IsChecked = true };
+    private IPointer? _dragPointer;
+    private Guid _dragId;
+    private long _dragRevision;
+    private FlowDrag? _flowDrag;
+    private FixedPlacement? _freeCandidate;
+    private Border? _ghost;
+    private Point _grabOffset;
+    private Point _dragStart;
+    private bool _dragMoved;
     private readonly Dictionary<Guid, TextBox> _inputs = new();
     private readonly Button _undo = new() { Content = "元に戻す" };
     private readonly Button _redo = new() { Content = "やり直す" };
@@ -40,6 +58,15 @@ public sealed class EditorWindow : Window
         AddButton(toolbar, "本文に変更", () => ChangeKind(PartKind.Body));
         AddButton(toolbar, "見出しに変更", () => ChangeKind(PartKind.Heading));
         AddButton(toolbar, "選択パーツを削除", Delete);
+        toolbar.Children.Add(_ilToggle);
+        _ilToggle.Click += (_, _) =>
+        {
+            CancelDrag();
+            _status.Text = _ilToggle.IsChecked == true
+                ? "IL ON：流し込みパーツをドラッグして並べ替えます。"
+                : "IL OFF：ハンドルをドラッグして自由配置します。切替だけでは配置は変わりません。";
+        };
+        AddButton(toolbar, "流し込みへ戻す", ReturnToFlow);
         _undo.Click += (_, _) => History(false);
         _redo.Click += (_, _) => History(true);
         toolbar.Children.Add(_undo);
@@ -50,15 +77,22 @@ public sealed class EditorWindow : Window
 
         // 210 x 297 mm at 96 DIP/inch. Long documents extend this working surface;
         // physical pagination and a shared rendering model are still pending.
+        var printable = PaperSize.A4;
+        _surface.MinHeight = (printable.Height - 2 * printable.Margin) * DipPerPoint;
+        _surface.Children.Add(_parts);
+        _surface.Children.Add(_fixed);
+        _surface.PointerMoved += OnDragMove;
+        _surface.PointerReleased += OnDragRelease;
+        _surface.PointerCaptureLost += (_, _) => CancelDrag();
         var paper = new Border
         {
             Width = 210 * 96 / 25.4, MinHeight = 297 * 96 / 25.4,
-            Padding = new Thickness(64), Margin = new Thickness(24),
+            Padding = new Thickness(printable.Margin * DipPerPoint), Margin = new Thickness(24),
             Background = Brushes.White, BorderBrush = Brushes.LightGray,
             BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
-            Child = _parts
+            Child = _surface
         };
         var scroll = new ScrollViewer
         {
@@ -76,6 +110,7 @@ public sealed class EditorWindow : Window
         AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
         Closing += (_, e) =>
         {
+            CancelDrag();
             if (!_discard && _session.IsDirty)
             {
                 e.Cancel = true;
@@ -101,7 +136,9 @@ public sealed class EditorWindow : Window
         try
         {
             _inputs.Clear();
+            _rows.Clear();
             _parts.Children.Clear();
+            _fixed.Children.Clear();
             foreach (var part in _session.Snapshot.Parts)
             {
                 var id = part.Id;
@@ -116,8 +153,34 @@ public sealed class EditorWindow : Window
                 input.GotFocus += (_, _) => Select(id);
                 input.TextChanged += (_, _) => OnTextChanged(id, input);
                 _inputs.Add(id, input);
-                _parts.Children.Add(input);
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("26,*"), MinHeight = 36 };
+                var handle = new Border
+                {
+                    Background = Brushes.Gainsboro, CornerRadius = new CornerRadius(3),
+                    Margin = new Thickness(0, 3, 4, 3),
+                    Child = new TextBlock
+                    {
+                        Text = "⋮⋮", Foreground = Brushes.DimGray,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                ToolTip.SetTip(handle, "ドラッグして移動");
+                handle.PointerPressed += (_, e) => BeginDrag(id, row, e);
+                row.Children.Add(handle);
+                Grid.SetColumn(input, 1);
+                row.Children.Add(input);
+                _rows.Add(id, row);
+                if (part.Placement is { } placement)
+                {
+                    row.Width = placement.Width * DipPerPoint;
+                    Canvas.SetLeft(row, placement.X * DipPerPoint);
+                    Canvas.SetTop(row, placement.Y * DipPerPoint);
+                    _fixed.Children.Add(row);
+                }
             }
+            ShowFlow(_session.Snapshot.Parts.Where(p => p.Placement is null)
+                .Select(p => p.Id).ToImmutableArray());
             var target = focus.HasValue && _inputs.ContainsKey(focus.Value)
                 ? focus.Value : _session.Snapshot.Parts[0].Id;
             Select(target);
@@ -131,6 +194,194 @@ public sealed class EditorWindow : Window
         finally { _rendering = false; }
         UpdateState();
     }
+
+    private void ShowFlow(ImmutableArray<Guid> order)
+    {
+        _parts.Children.Clear();
+        _parts.Children.Add(CreateGap(null));
+        foreach (var id in order)
+        {
+            _parts.Children.Add(_rows[id]);
+            _parts.Children.Add(CreateGap(id));
+        }
+    }
+
+    private Control CreateGap(Guid? after)
+    {
+        var menu = new MenuFlyout();
+        foreach (var kind in Enum.GetValues<PartKind>())
+        {
+            var item = new MenuItem { Header = kind == PartKind.Body ? "本文" : "見出し" };
+            item.Click += (_, _) => RunCommand(() => RenderParts(_session.InsertAfter(after, kind)));
+            menu.Items.Add(item);
+        }
+        var button = new Button
+        {
+            Content = "＋", Height = GapHeight, Padding = new Thickness(12, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent, Foreground = Brushes.SteelBlue,
+            BorderThickness = new Thickness(0), Flyout = menu
+        };
+        ToolTip.SetTip(button, "ここにパーツを挿入");
+        return button;
+    }
+
+    private void BeginDrag(Guid id, Grid row, PointerPressedEventArgs e)
+    {
+        if (_dragPointer is not null || !e.GetCurrentPoint(row).Properties.IsLeftButtonPressed) return;
+        try
+        {
+            FlushInputs();
+            Select(id);
+            var part = _session.Snapshot.Parts.First(p => p.Id == id);
+            var point = e.GetPosition(_surface);
+            if (_ilToggle.IsChecked == true && part.Placement is not null)
+            {
+                _status.Text = "自由配置パーツをILで動かすには、流し込みへ戻してください。";
+                return;
+            }
+
+            _dragId = id;
+            _dragRevision = _session.Snapshot.Revision;
+            _grabOffset = e.GetPosition(row);
+            _dragStart = point;
+            _dragMoved = false;
+            if (_ilToggle.IsChecked == true)
+            {
+                _flowDrag = new FlowDrag(_dragRevision, _session.Snapshot.Parts
+                    .Where(p => p.Placement is null).Select(p => p.Id).ToImmutableArray(), id, point.Y);
+            }
+            else
+            {
+                var width = part.Placement?.Width ?? 180;
+                _freeCandidate = FreePlacement.Clamp(PaperSize.A4,
+                    (point.X - _grabOffset.X) / DipPerPoint,
+                    (point.Y - _grabOffset.Y) / DipPerPoint, width);
+                _ghost = new Border
+                {
+                    Width = _freeCandidate.Width * DipPerPoint, Height = Math.Max(36, row.Bounds.Height),
+                    BorderThickness = new Thickness(2), BorderBrush = Brushes.SteelBlue,
+                    Background = new SolidColorBrush(Color.FromArgb(40, 70, 130, 180)),
+                    IsHitTestVisible = false
+                };
+                _fixed.Children.Add(_ghost);
+                PositionGhost();
+            }
+            _dragPointer = e.Pointer;
+            e.Pointer.Capture(_surface);
+            e.Handled = true;
+            _status.Text = "ドラッグ中 — Escでキャンセル";
+        }
+        catch (Exception ex)
+        {
+            CancelDrag();
+            _status.Text = "移動を開始できません: " + ex.Message;
+        }
+    }
+
+    private void PositionGhost()
+    {
+        if (_ghost is null || _freeCandidate is null) return;
+        Canvas.SetLeft(_ghost, _freeCandidate.X * DipPerPoint);
+        Canvas.SetTop(_ghost, _freeCandidate.Y * DipPerPoint);
+    }
+
+    private void UpdateDrag(Point point)
+    {
+        if (Math.Abs(point.X - _dragStart.X) > 3 || Math.Abs(point.Y - _dragStart.Y) > 3)
+            _dragMoved = true;
+        if (!_dragMoved) return;
+        if (_flowDrag is { } drag)
+        {
+            // Use the current permutation and row heights, not stale child offsets
+            // during the layout pass immediately following a move.
+            var y = GapHeight;
+            var centers = new List<FlowCenter>();
+            foreach (var id in drag.Order)
+            {
+                var height = Math.Max(_rows[id].MinHeight, _rows[id].Bounds.Height);
+                centers.Add(new FlowCenter(id, y + height / 2));
+                y += height + GapHeight;
+            }
+            if (drag.Move(point.Y, centers))
+                ShowFlow(drag.Order);
+        }
+        else if (_freeCandidate is { } candidate)
+        {
+            _freeCandidate = FreePlacement.Clamp(PaperSize.A4,
+                (point.X - _grabOffset.X) / DipPerPoint,
+                (point.Y - _grabOffset.Y) / DipPerPoint, candidate.Width);
+            PositionGhost();
+        }
+    }
+
+    private void OnDragMove(object? sender, PointerEventArgs e)
+    {
+        if (_dragPointer != e.Pointer) return;
+        try { UpdateDrag(e.GetPosition(_surface)); }
+        catch (Exception ex)
+        {
+            CancelDrag();
+            _status.Text = "ILの移動を中止しました: " + ex.Message;
+        }
+        e.Handled = true;
+    }
+
+    private void OnDragRelease(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_dragPointer != e.Pointer) return;
+        try
+        {
+            UpdateDrag(e.GetPosition(_surface));
+            var id = _dragId;
+            var order = _flowDrag?.Order;
+            var placement = _freeCandidate;
+            var moved = _dragMoved;
+            var revision = _dragRevision;
+            ClearDrag();
+            FlushInputs();
+            if (moved && order.HasValue) _session.ReorderFlow(revision, order.Value);
+            else if (moved && placement is not null) _session.SetPlacement(revision, id, placement);
+            RenderParts(id);
+            _discardButton.IsVisible = false;
+            _status.Text = moved ? "配置を確定しました。" : "パーツを選択しました。";
+        }
+        catch (Exception ex)
+        {
+            CancelDrag();
+            RenderParts(_selected, false);
+            _status.Text = "配置を変更できません: " + ex.Message;
+        }
+        e.Handled = true;
+    }
+
+    private void ClearDrag()
+    {
+        var pointer = _dragPointer;
+        _dragPointer = null;
+        _flowDrag = null;
+        _freeCandidate = null;
+        if (_ghost is not null) _fixed.Children.Remove(_ghost);
+        _ghost = null;
+        if (pointer?.Captured == _surface) pointer.Capture(null);
+    }
+
+    private void CancelDrag()
+    {
+        if (_dragPointer is null && _flowDrag is null && _ghost is null) return;
+        ClearDrag();
+        ShowFlow(_session.Snapshot.Parts.Where(p => p.Placement is null)
+            .Select(p => p.Id).ToImmutableArray());
+        _status.Text = "移動をキャンセルしました。";
+    }
+
+    private void ReturnToFlow() => RunCommand(() =>
+    {
+        if (_selected is not Guid id) return;
+        _session.SetPlacement(_session.Snapshot.Revision, id, null);
+        RenderParts(id);
+    });
 
     private static void StylePart(TextBox input, PartKind kind)
     {
@@ -202,12 +453,17 @@ public sealed class EditorWindow : Window
 
     private void RunCommand(Action command)
     {
-        try { FlushInputs(); command(); _discardButton.IsVisible = false; UpdateState(); }
+        try { CancelDrag(); FlushInputs(); command(); _discardButton.IsVisible = false; UpdateState(); }
         catch (Exception ex) { _status.Text = "操作できません: " + ex.Message; }
     }
 
     private void OnShortcut(object? sender, KeyEventArgs e)
     {
+        if (_dragPointer is not null)
+        {
+            if (e.Key == Key.Escape) { CancelDrag(); e.Handled = true; }
+            return;
+        }
         // Ordinary Enter/Delete/Tab and IME navigation remain native text input.
         if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
         if (e.Key == Key.S) Save();
@@ -229,6 +485,7 @@ public sealed class EditorWindow : Window
     private async Task PreviewAsync()
     {
         if (_previewOpen) return;
+        CancelDrag();
         _previewOpen = true;
         try
         {
@@ -249,6 +506,7 @@ public sealed class EditorWindow : Window
     {
         try
         {
+            CancelDrag();
             FlushInputs();
             var snapshot = _session.Snapshot;
             _lease.Save(snapshot);

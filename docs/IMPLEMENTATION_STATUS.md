@@ -1,4 +1,4 @@
-# Checkpoint 03 — single-page publication
+# Checkpoint 04 — IL and insertion
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -11,7 +11,7 @@ dotnet run --project src/Writure.Desktop
 dotnet test tests/Writure.Tests
 ```
 
-Checkpoint 01 commit 542d65d passed GitHub Actions on Windows, Linux and macOS (run 47113050060). Checkpoint 02 commit a3c617f passed GitHub Actions on Windows, Linux and macOS (run 47113732088). Checkpoint 03 has new tests; Windows interactive testing is not yet performed.
+Checkpoint 01 commit 542d65d passed GitHub Actions on Windows, Linux and macOS (run 47113050060). Checkpoint 02 commit a3c617f passed GitHub Actions on Windows, Linux and macOS (run 47113732088). Checkpoint 03 commit 00b57fe passed GitHub Actions on Windows, Linux and macOS (run 47114465606). Checkpoint 04 adds IL tests. Windows interactive testing is not yet performed.
 
 ## Editing
 
@@ -25,11 +25,17 @@ Core Layout defines point-based A4 (210 x 297 mm), 20 mm margins, standard body/
 
 The single-page layout refuses overflow instead of clipping. Empty input placeholders never print. CRLF/CR are normalized and tabs expand to four spaces in publication only. The current direct-draw implementation intentionally restricts output to basic Latin, common Japanese character ranges and selected punctuation; unsupported shaping, emoji, combining marks and missing glyphs fail visibly without changing the document. Full shaping, Japanese line-breaking/kinsoku, font persistence/embedding rights, PDF text extraction, DPI and fidelity remain to be validated. Installed fonts are used, not distributed. Different environments may choose different fonts. PDF is written to a same-directory temporary file, checked for header and EOF, and only then replaces the destination. This is not full PDF validation or a guarantee of atomicity on all file systems. Publication is synchronous at this checkpoint.
 
-## Storage format 2 (development)
+## Intelligence Layout (initial vertical prototype)
 
-The entry file contains formatVersion, projectId and generation (GUID N format). Generation documents/document.json contains projectId, name, revision and an ordered parts array (id, kind numeric 0 body / 1 heading, text). Invalid or duplicate IDs and unknown kinds are rejected. Snapshots are immutable; generation verification compares content structurally.
+The editor exposes insertion gaps before, between and after flowing parts. Each gap has a + menu for body and heading. Each part has a separate drag handle, so normal text selection is not used for dragging. IL ON reorders flowing parts by crossing the centers of neighboring variable-height rows, with a small hysteresis band and support for crossing multiple rows in one pointer event. The live permutation is transient; release commits one revision/undo entry, and Esc or pointer capture loss cancels. Revision validation rejects a stale drag.
 
-Format 1 opens in memory as one literal body with a deterministic ID (project ID); explicit save writes format 2 and preserves the original generation. It does not rewrite the old document or interpret Markdown. Older binaries cannot open a format 2 entry. There is no automatic downgrade.
+IL OFF shows a free-placement outline while dragging, and on release stores fixed x/y coordinates and width relative to the printable area's top left (points). A newly fixed part has an initial 180 pt width. Fixed parts are overlays in document order, do not consume flow space, and may overlap intentionally. The IL toggle is session-only and does not move or convert anything; a fixed part can be explicitly returned to flow. Both preview and PDF honor fixed coordinates and refuse nonempty text that cannot fit. The editing surface still has native TextBoxes and insertion handles, so its precise text metrics differ from publication. Free-placement height and overlap feedback, drag auto-scroll, horizontal/multi-page IL, z-order controls, placement resizing and interactive Windows validation remain pending.
+
+## Storage format 3 (development)
+
+The entry file contains formatVersion, projectId and generation (GUID N format). Generation documents/document.json contains projectId, name, revision and an ordered parts array (id, kind numeric 0 body / 1 heading, text, optional placement with x/y/width in points). Invalid or duplicate IDs and unknown kinds are rejected. Snapshots are immutable; generation verification compares content structurally.
+
+Format 1 opens in memory as one literal body with a deterministic ID (project ID); explicit save writes format 3 and preserves the original generation. It does not rewrite the old document or interpret Markdown. Format 2 opens with all existing IDs and literal text, with flowing placement by default. Explicit save migrates to 3 and preserves the prior generation. Older binaries cannot open a format 3 entry. There is no automatic downgrade.
 
 The existing generation save, exclusive file handle, recent-index independence, and old-generation retention remain. No pruning/recovery UI or hostile-filesystem/power-loss guarantee. Save is synchronous.
 
@@ -39,6 +45,7 @@ The existing generation save, exclusive file handle, recent-index independence, 
 2. Test focus, caret, Enter/Delete, changing types, insert/delete, undo/redo, keyboard shortcuts and unsaved close.
 3. Save/reopen and confirm text, part order, ID and styles; open a version 1 project and save without losing text.
 4. Try a duplicate name, missing project, corrupt index, unknown version, competing writer and unwritable location.
-5. Inspect A4 surface at multiple DPI settings. Open publication preview and export PDF; compare page size, Japanese glyphs, selectable text, line positions, and missing-font/overflow handling. Confirm a failed export does not replace an existing PDF.
+5. Insert at first/middle/last gaps. Drag across variable-height parts in IL ON, reverse direction, release and undo; cancel with Esc and pointer capture loss. Toggle OFF without moving; drag a part to a fixed location, save/reopen, compare preview/PDF, return to flow and undo.
+6. Inspect A4 surface at multiple DPI settings. Open publication preview and export PDF; compare page size, Japanese glyphs, selectable text, line positions, and missing-font/overflow handling. Confirm a failed export does not replace an existing PDF.
 
-S0 remains open (Windows IME/DPI, Japanese PDF extraction/embedding, licensing); S1 now has basic standard parts and history, but selection/IME, natural history and shared editor layout remain incomplete. S2 launcher/storage and initial single-page PDF are implemented provisionally; recovery UI pending. S3 insertion toolbar is preliminary; insertion cursor/IL and all subsequent stages remain open. No release criteria are waived.
+S0 remains open (Windows IME/DPI, Japanese PDF extraction/embedding, licensing); S1 now has basic standard parts and history, but selection/IME, natural history and shared editor layout remain incomplete. S2 launcher/storage and initial single-page PDF are implemented provisionally; recovery UI pending. S3 has initial insertion gaps, vertical IL, free-placement overlay and undo; interactive validation and refinements remain open. S4–S7 remain open. No release criteria are waived.

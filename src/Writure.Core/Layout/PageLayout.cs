@@ -48,12 +48,25 @@ public sealed class SinglePageLayout(ITextMeasurer measurer)
         paper.Validate();
         var lines = ImmutableArray.CreateBuilder<DrawLine>();
         var y = paper.Margin;
-        var availableWidth = paper.Width - 2 * paper.Margin;
+        var printableWidth = paper.Width - 2 * paper.Margin;
         LayoutResult Fail(string message) => new(snapshot.ProjectId, snapshot.Revision, null, message);
 
-        foreach (var part in snapshot.Parts)
+        // Flow first, fixed overlay second. Fixed parts do not consume flow space.
+        foreach (var part in snapshot.Parts.Where(p => p.Placement is null)
+                     .Concat(snapshot.Parts.Where(p => p.Placement is not null)))
         {
             if (part.Text.Length == 0) continue; // Empty input placeholders are not printable.
+            var fixedPosition = part.Placement;
+            var startX = paper.Margin + (fixedPosition?.X ?? 0);
+            var availableWidth = fixedPosition?.Width ?? printableWidth;
+            var flowY = y;
+            if (fixedPosition is not null)
+            {
+                if (fixedPosition.X + fixedPosition.Width > printableWidth + 0.00001 ||
+                    fixedPosition.Y >= paper.Height - 2 * paper.Margin)
+                    return Fail("自由配置パーツが印刷可能範囲外にあります。");
+                y = paper.Margin + fixedPosition.Y;
+            }
             var style = TextStyle.For(part.Kind);
             var metrics = measurer.GetMetrics(style);
             if (!double.IsFinite(metrics.AboveBaseline) || !double.IsFinite(metrics.BelowBaseline) ||
@@ -85,14 +98,14 @@ public sealed class SinglePageLayout(ITextMeasurer measurer)
                 }
                 if (!Emit(line.ToString())) return Fail("1ページに収まりません。自動ページ分割は未実装です。");
             }
-            y += 6; // Inter-part spacing (points).
+            y = fixedPosition is null ? y + 6 : flowY; // Overlay does not advance flow.
 
             bool Emit(string text)
             {
                 if (y + metrics.AboveBaseline + metrics.BelowBaseline > paper.Height - paper.Margin)
                     return false;
                 if (!TryExtent(text, style, out _, out var left)) return false;
-                lines.Add(new DrawLine(part.Id, text, style, paper.Margin - left, y + metrics.AboveBaseline));
+                lines.Add(new DrawLine(part.Id, text, style, startX - left, y + metrics.AboveBaseline));
                 y += step;
                 return true;
             }

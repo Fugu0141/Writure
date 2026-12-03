@@ -64,6 +64,29 @@ public sealed class DocumentSession
         Apply(parts);
     }
 
+    // Commit exactly one drag transaction against its original revision. Only
+    // flowing parts may be reordered; fixed parts keep their positions and z-order.
+    public void ReorderFlow(long expectedRevision, ImmutableArray<Guid> order)
+    {
+        if (expectedRevision != Snapshot.Revision)
+            throw new InvalidOperationException("Document changed during drag.");
+        var flow = Snapshot.Parts.Where(p => p.Placement is null).ToDictionary(p => p.Id);
+        if (order.IsDefault || order.Length != flow.Count ||
+            order.Distinct().Count() != order.Length || order.Any(id => !flow.ContainsKey(id)))
+            throw new ArgumentException("Invalid flow permutation.", nameof(order));
+        var next = 0;
+        Apply(Snapshot.Parts.Select(p => p.Placement is null ? flow[order[next++]] : p).ToImmutableArray());
+    }
+
+    public void SetPlacement(long expectedRevision, Guid id, FixedPlacement? placement)
+    {
+        if (expectedRevision != Snapshot.Revision)
+            throw new InvalidOperationException("Document changed during drag.");
+        var index = IndexOf(id);
+        placement?.Validate();
+        Apply(Snapshot.Parts.SetItem(index, Snapshot.Parts[index] with { Placement = placement }));
+    }
+
     private ProjectSnapshot Candidate(ImmutableArray<DocumentPart> parts)
     {
         var next = Snapshot with { Parts = parts, Revision = checked(Snapshot.Revision + 1) };

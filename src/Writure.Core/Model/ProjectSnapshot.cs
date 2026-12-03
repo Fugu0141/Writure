@@ -4,7 +4,18 @@ namespace Writure.Core.Model;
 
 public enum PartKind { Body = 0, Heading = 1 }
 
-public sealed record DocumentPart(Guid Id, PartKind Kind, string Text)
+// Fixed coordinates are points relative to the printable area's upper-left corner.
+public sealed record FixedPlacement(double X, double Y, double Width)
+{
+    public void Validate()
+    {
+        if (!double.IsFinite(X) || !double.IsFinite(Y) || !double.IsFinite(Width) ||
+            X < 0 || Y < 0 || Width <= 0 || X > 10000 || Y > 10000 || Width > 10000)
+            throw new InvalidDataException("Invalid fixed placement.");
+    }
+}
+
+public sealed record DocumentPart(Guid Id, PartKind Kind, string Text, FixedPlacement? Placement = null)
 {
     public static DocumentPart Create(PartKind kind = PartKind.Body, string text = "") =>
         new(Guid.NewGuid(), kind, text);
@@ -34,6 +45,7 @@ public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
             if (part is null || part.Id == Guid.Empty || !ids.Add(part.Id) ||
                 !Enum.IsDefined(part.Kind) || part.Text is null)
                 throw new InvalidDataException("Invalid or duplicate document part.");
+            part.Placement?.Validate();
         }
     }
 

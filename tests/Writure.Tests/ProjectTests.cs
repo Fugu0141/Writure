@@ -73,7 +73,7 @@ public sealed class ProjectTests : IDisposable
     {
         using var project = _store.Create(_temp, "Book");
         var original = File.ReadAllText(project.EntryPath);
-        File.WriteAllText(project.EntryPath, original.Replace("\"formatVersion\": 2", "\"formatVersion\": 99"));
+        File.WriteAllText(project.EntryPath, original.Replace("\"formatVersion\": 3", "\"formatVersion\": 99"));
         Assert.Throws<InvalidDataException>(() => project.Save(project.Snapshot with { Parts = [project.Snapshot.Parts[0] with { Text = "new" }], Revision = 1 }));
         Assert.Contains("99", File.ReadAllText(project.EntryPath));
         Assert.Equal("", project.Snapshot.Parts[0].Text);
@@ -142,7 +142,7 @@ public sealed class ProjectTests : IDisposable
         using var reopened = _store.Open(entry);
         Assert.Equal(oldText, reopened.Snapshot.Parts[0].Text);
         Assert.Equal(id, reopened.Snapshot.Parts[0].Id);
-        Assert.Contains("\"formatVersion\": 2", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 3", File.ReadAllText(entry));
         Assert.Equal(oldBytes, File.ReadAllText(oldDocument));
     }
 
@@ -164,6 +164,45 @@ public sealed class ProjectTests : IDisposable
         }
         using var reopened = _store.Open(entry);
         Assert.True(expected.ContentEquals(reopened.Snapshot));
+    }
+
+    [Fact]
+    public void FixedPlacementSurvivesSaveAndReopen()
+    {
+        string entry;
+        using (var project = _store.Create(_temp, "Free"))
+        {
+            entry = project.EntryPath;
+            var session = new DocumentSession(project.Snapshot);
+            var id = session.Snapshot.Parts[0].Id;
+            session.SetPlacement(session.Snapshot.Revision, id, new FixedPlacement(10, 20, 180));
+            project.Save(session.Snapshot);
+        }
+        using var reopened = _store.Open(entry);
+        Assert.Equal(new FixedPlacement(10, 20, 180), reopened.Snapshot.Parts[0].Placement);
+    }
+
+    [Fact]
+    public void VersionTwoPartsOpenWithoutChangingTextOrIds()
+    {
+        var id = Guid.NewGuid();
+        var partId = Guid.NewGuid();
+        var generation = Guid.NewGuid().ToString("N");
+        var root = Path.Combine(_temp, "V2");
+        var documents = Path.Combine(root, "snapshots", generation, "documents");
+        Directory.CreateDirectory(documents);
+        var entry = Path.Combine(root, "V2.writure");
+        File.WriteAllText(entry, System.Text.Json.JsonSerializer.Serialize(new
+        { formatVersion = 2, projectId = id, generation }));
+        File.WriteAllText(Path.Combine(documents, "document.json"),
+            System.Text.Json.JsonSerializer.Serialize(new
+            { projectId = id, name = "V2", revision = 5,
+              parts = new[] { new { id = partId, kind = 1, text = "旧見出し" } } }));
+        using var project = _store.Open(entry);
+        Assert.Equal(new DocumentPart(partId, PartKind.Heading, "旧見出し"), project.Snapshot.Parts[0]);
+        project.Save(project.Snapshot);
+        Assert.Contains("\"formatVersion\": 3", File.ReadAllText(entry));
+        Assert.True(File.Exists(Path.Combine(documents, "document.json")));
     }
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);
