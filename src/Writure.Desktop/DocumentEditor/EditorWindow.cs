@@ -114,8 +114,8 @@ public sealed class EditorWindow : Window
         _discardButton.Click += (_, _) => { _discard = true; Close(); };
         toolbar.Children.Add(_discardButton);
 
-        // 210 x 297 mm at 96 DIP/inch. Long documents extend this working surface;
-        // physical pagination and a shared rendering model are still pending.
+        // Continuous native editor with printable-height placement bands.
+        // Exact publication page breaks are shown by PageInspector.
         var printable = PaperSize.A4;
         _surface.MinHeight = (printable.Height - 2 * printable.Margin) * DipPerPoint;
         _surface.Children.Add(_parts);
@@ -497,7 +497,7 @@ public sealed class EditorWindow : Window
         _session.SetPlacement(_session.Snapshot.Revision, id, placement);
         RenderParts(id, false);
         JumpToPart(id);
-        _status.Text = $"{page} ページへ自由配置しました。流し込みには影響しません。";
+        _status.Text = $"{page} ページへ自由配置しました。固定座標として保存します。";
     });
 
     private void ReturnToFlow() => RunCommand(() =>

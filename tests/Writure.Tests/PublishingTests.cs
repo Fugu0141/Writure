@@ -94,6 +94,28 @@ public sealed class PublishingTests
     }
 
     [Fact]
+    public void FixedOverlayBeyondFlowExportsTargetPageAndInterveningBlankPage()
+    {
+        var flow = DocumentPart.Create(text: "Body");
+        var overlay = DocumentPart.Create(text: "Overlay") with { Placement = new(10, 20, 180, 2) };
+        var snapshot = ProjectSnapshot.Create("Book") with { Parts = [flow, overlay] };
+        using var publication = PreparedPublication.Create(snapshot);
+        Assert.Equal(3, publication.Pages.Length);
+        Assert.Equal(flow.Id, Assert.Single(publication.Pages[0].Lines).PartId);
+        Assert.Empty(publication.Pages[1].Commands);
+        Assert.Equal(overlay.Id, Assert.Single(publication.Pages[2].Lines).PartId);
+        var dir = RealTemp();
+        try
+        {
+            var path = Path.Combine(dir, "fixed-pages.pdf");
+            publication.ExportPdf(path);
+            var pdf = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path));
+            Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(pdf, @"/Type\s*/Page\b").Count);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void FailedDestinationLeavesExistingFileIntact()
     {
         using var publication = PreparedPublication.Create(ProjectSnapshot.Create("Book"));
