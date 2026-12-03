@@ -71,10 +71,13 @@ public sealed class PreparedPublication : IDisposable
                 using (var document = SKDocument.CreatePdf(stream) ??
                     throw new IOException("PDFバックエンドを開始できません。"))
                 {
-                    var canvas = document.BeginPage((float)Page.Paper.Width, (float)Page.Paper.Height)
-                        ?? throw new IOException("PDFページを作成できません。");
-                    _backend.Draw(canvas, Page);
-                    document.EndPage();
+                    foreach (var page in Pages)
+                    {
+                        var canvas = document.BeginPage((float)page.Paper.Width, (float)page.Paper.Height)
+                            ?? throw new IOException("PDFページを作成できません。");
+                        _backend.Draw(canvas, page);
+                        document.EndPage();
+                    }
                     document.Close();
                 }
                 stream.Flush(flushToDisk: true);
