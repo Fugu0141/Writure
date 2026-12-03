@@ -23,6 +23,8 @@ public sealed class EditorWindow : Window
     private readonly TemplateImageCache _imageCache;
     private readonly DocumentSession _session;
     private readonly PageInspector _pageInspector;
+    private readonly RecoveryController _recovery;
+    private readonly TextBlock _recoveryStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly WrapPanel _suggestions = new() { IsVisible = false };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private const double DipPerPoint = 96.0 / 72;
@@ -62,9 +64,13 @@ public sealed class EditorWindow : Window
         _imageCache = new TemplateImageCache(lease.ReadImage);
         _session = new DocumentSession(lease.Snapshot);
         _pageInspector = new PageInspector(lease, JumpToPart);
+        _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
         AddButton(toolbar, "保存 (Ctrl+S)", Save);
+        var recovery = new Button { Content = "復旧", IsEnabled = _recovery.Store is not null };
+        recovery.Click += async (_, _) => await RecoverAsync();
+        toolbar.Children.Add(recovery);
         var publish = new Button { Content = "出版プレビュー / PDF", Margin = new Thickness(0, 0, 4, 4) };
         publish.Click += async (_, _) => await PreviewAsync();
         toolbar.Children.Add(publish);
@@ -151,7 +157,7 @@ public sealed class EditorWindow : Window
         editorArea.Children.Add(scroll);
         Grid.SetRow(editorArea, 1); root.Children.Add(editorArea);
         var footer = new StackPanel { Spacing = 4 };
-        footer.Children.Add(_suggestions); footer.Children.Add(_status);
+        footer.Children.Add(_suggestions); footer.Children.Add(_status); footer.Children.Add(_recoveryStatus);
         Grid.SetRow(footer, 2); root.Children.Add(footer);
         Content = root;
 
@@ -165,8 +171,9 @@ public sealed class EditorWindow : Window
                 _discardButton.IsVisible = true;
                 _status.Text = "未保存の変更があります。保存するか、変更を破棄して閉じてください。";
             }
+            else _recovery.OnSavedOrDiscarded();
         };
-        Closed += (_, _) => { _pageInspector.Dispose(); _imageCache.Dispose(); _lease.Dispose(); };
+        Closed += (_, _) => { _recovery.Dispose(); _pageInspector.Dispose(); _imageCache.Dispose(); _lease.Dispose(); };
         _status.Text = warning ?? "紙面を直接編集できます。入力規則または @パーツ名 + 半角スペースでパーツに変換。";
         RenderParts(null, false);
     }
@@ -830,6 +837,34 @@ public sealed class EditorWindow : Window
         finally { _previewOpen = false; }
     }
 
+    private bool _recoveryOpen;
+    private async Task RecoverAsync()
+    {
+        if (_recoveryOpen || _recovery.Store is not { } store) return;
+        _recoveryOpen = true;
+        try
+        {
+            CancelDrag(); FlushInputs();
+            var revision = _session.Snapshot.Revision;
+            var choice = await new RecoveryWindow(store).ShowDialog<RecoveryChoice?>(this);
+            if (choice is null) return;
+            if (_session.Snapshot.Revision != revision)
+                throw new InvalidOperationException("文書が変更されました。復旧を開き直してください。");
+            if (choice.DiscardDraft) _recovery.Discard();
+            else if (choice.Snapshot is { } snapshot)
+            {
+                _session.RestoreContent(snapshot);
+                if (choice.IsDraft) _recovery.AcceptDraft();
+                RenderParts(_selected, false);
+                _status.Text = "復元しました。保存するまで元の保存世代は変更されません。";
+            }
+            _recoveryStatus.Text = _recovery.Unresolved ? "回復データの確認待ちです。" : "";
+            UpdateState();
+        }
+        catch (Exception ex) { _recoveryStatus.Text = "復旧できません: " + ex.Message; }
+        finally { _recoveryOpen = false; }
+    }
+
     private void Save()
     {
         try
@@ -839,6 +874,7 @@ public sealed class EditorWindow : Window
             var snapshot = _session.Snapshot;
             _lease.Save(snapshot);
             _session.MarkSaved(snapshot.Revision);
+            _recovery.OnSavedOrDiscarded();
             _status.Text = "保存しました。";
             _discardButton.IsVisible = false;
             UpdateState();

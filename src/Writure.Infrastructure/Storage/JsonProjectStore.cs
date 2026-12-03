@@ -9,6 +9,8 @@ public sealed class JsonProjectStore : IProjectStore
     private const int FormatVersion = 9;
 
     private sealed record Manifest(int FormatVersion, Guid ProjectId, string Generation);
+    private sealed record RecoveryEnvelope(int FormatVersion, string BaseGeneration, DateTimeOffset WrittenAt,
+        ProjectSnapshot Snapshot);
     private sealed record LegacyDocument(Guid ProjectId, string Name, long Revision, string Text);
 
     public IProjectLease Create(string parentDirectory, string name)
@@ -98,6 +100,16 @@ public sealed class JsonProjectStore : IProjectStore
         return snapshot;
     }
 
+    private static string GenerationMarker(string entryPath, string generation) =>
+        Path.Combine(Path.GetDirectoryName(entryPath)!, "snapshots", generation, "generation.json");
+
+    private static void RememberGeneration(string entryPath, Manifest manifest)
+    {
+        var marker = GenerationMarker(entryPath, manifest.Generation);
+        AtomicJson.RejectLinks(marker);
+        if (!File.Exists(marker)) AtomicJson.Write(marker, manifest, false);
+    }
+
     private static Manifest WriteGeneration(string entryPath, ProjectSnapshot snapshot, bool overwrite)
     {
         snapshot.Validate();
@@ -112,13 +124,14 @@ public sealed class JsonProjectStore : IProjectStore
         // Verify the complete generation before changing the entry pointer.
         if (!ReadSnapshot(entryPath, manifest).ContentEquals(snapshot))
             throw new InvalidDataException("Snapshot verification failed.");
+        RememberGeneration(entryPath, manifest);
         AtomicJson.Write(entryPath, manifest, overwrite);
         // Old generations are intentionally retained. Cleanup/recovery UI is later work.
         return manifest;
     }
 
     private sealed class Lease(string entryPath, Manifest manifest, ProjectSnapshot snapshot,
-        FileStream fileLock) : IProjectLease
+        FileStream fileLock) : IProjectLease, IProjectRecovery
     {
         private bool _disposed;
         private readonly ProjectImageAssets _assets = new(entryPath);
@@ -136,6 +149,92 @@ public sealed class JsonProjectStore : IProjectStore
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             return _assets.StoreImage(png);
+        }
+
+        private string DraftPath => EntryPath + ".recovery.json";
+
+        public bool HasDraft
+        {
+            get
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                AtomicJson.RejectLinks(DraftPath);
+                return File.Exists(DraftPath);
+            }
+        }
+
+        public RecoveryDraft? ReadDraft()
+        {
+            if (!HasDraft) return null;
+            var envelope = AtomicJson.Read<RecoveryEnvelope>(DraftPath);
+            if (envelope.FormatVersion != FormatVersion ||
+                !Guid.TryParseExact(envelope.BaseGeneration, "N", out _))
+                throw new InvalidDataException("未対応または破損した回復データです。");
+            CheckIdentity(envelope.Snapshot);
+            return new(envelope.Snapshot, envelope.WrittenAt, envelope.BaseGeneration == _manifest.Generation);
+        }
+
+        private void CheckIdentity(ProjectSnapshot value)
+        {
+            value.Validate();
+            if (value.ProjectId != Snapshot.ProjectId || value.Name != Snapshot.Name)
+                throw new InvalidDataException("回復データのプロジェクトが一致しません。");
+        }
+
+        public void WriteDraft(ProjectSnapshot next)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            CheckIdentity(next);
+            if (ReadManifest(EntryPath) != _manifest)
+                throw new IOException("プロジェクトが外部から変更されました。");
+            if (next.Revision < Snapshot.Revision || next.DocumentEquals(Snapshot))
+                throw new InvalidOperationException("未保存の変更がありません。");
+            AtomicJson.RejectLinks(DraftPath);
+            AtomicJson.Write(DraftPath, new RecoveryEnvelope(FormatVersion, _manifest.Generation,
+                DateTimeOffset.UtcNow, next), true);
+        }
+
+        public void DiscardDraft()
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            AtomicJson.RejectLinks(DraftPath);
+            File.Delete(DraftPath);
+        }
+
+        public IReadOnlyList<SavedGeneration> ListGenerations()
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var root = Path.Combine(Path.GetDirectoryName(EntryPath)!, "snapshots");
+            AtomicJson.RejectLinks(root);
+            var result = new List<SavedGeneration>();
+            foreach (var directory in Directory.EnumerateDirectories(root))
+            {
+                var id = Path.GetFileName(directory);
+                if (id == _manifest.Generation || !Guid.TryParseExact(id, "N", out _)) continue;
+                try
+                {
+                    var candidate = ReadGeneration(id);
+                    result.Add(new(id, candidate.Revision, File.GetLastWriteTimeUtc(GenerationMarker(EntryPath, id))));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                    System.Text.Json.JsonException or ArgumentException)
+                { /* Invalid or unversioned generations are left untouched. */ }
+            }
+            return result.OrderByDescending(g => g.Revision).ThenByDescending(g => g.WrittenAt).ToArray();
+        }
+
+        public ProjectSnapshot ReadGeneration(string id)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!Guid.TryParseExact(id, "N", out _) || id == _manifest.Generation)
+                throw new InvalidDataException("復元する世代が不正です。");
+            var marker = GenerationMarker(EntryPath, id);
+            var previous = ReadManifest(marker);
+            if (previous.Generation != id || previous.ProjectId != Snapshot.ProjectId)
+                throw new InvalidDataException("世代の識別情報が一致しません。");
+            var candidate = ReadSnapshot(EntryPath, previous);
+            CheckIdentity(candidate);
+            return candidate;
         }
 
         public void Save(ProjectSnapshot next)
@@ -156,6 +255,10 @@ public sealed class JsonProjectStore : IProjectStore
             foreach (var id in next.Definitions.SelectMany(d => d.Elements)
                          .Select(e => e.ImageId).OfType<string>().Distinct())
                 if (!previousAssets.Contains(id)) _assets.ReadImage(id);
+            // Record metadata for the currently committed generation before
+            // replacing its pointer. A missing historical marker is not fatal.
+            try { RememberGeneration(EntryPath, _manifest); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             _manifest = WriteGeneration(EntryPath, next, overwrite: true);
             Snapshot = next;
         }

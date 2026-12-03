@@ -156,6 +156,15 @@ public sealed class DocumentSession
         { FieldValues = fields.SetItem(fields.IndexOf(field), field with { Text = text }) }));
     }
 
+    public void RestoreContent(ProjectSnapshot source)
+    {
+        source.Validate();
+        if (source.ProjectId != Snapshot.ProjectId || source.Name != Snapshot.Name)
+            throw new InvalidDataException("別のプロジェクトの内容は復元できません。");
+        // Restore as a new undoable edit, never move the revision backwards.
+        ApplySnapshot(source);
+    }
+
     private ProjectSnapshot Candidate(ProjectSnapshot content)
     {
         var next = content with { Revision = checked(Snapshot.Revision + 1) };
