@@ -22,6 +22,7 @@ public sealed class EditorWindow : Window
     private readonly IProjectLease _lease;
     private readonly TemplateImageCache _imageCache;
     private readonly DocumentSession _session;
+    private readonly PageInspector _pageInspector;
     private readonly WrapPanel _suggestions = new() { IsVisible = false };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private const double DipPerPoint = 96.0 / 72;
@@ -56,12 +57,16 @@ public sealed class EditorWindow : Window
         _lease = lease;
         _imageCache = new TemplateImageCache(lease.ReadImage);
         _session = new DocumentSession(lease.Snapshot);
+        _pageInspector = new PageInspector(lease, JumpToPart);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
         AddButton(toolbar, "保存 (Ctrl+S)", Save);
         var publish = new Button { Content = "出版プレビュー / PDF", Margin = new Thickness(0, 0, 4, 4) };
         publish.Click += async (_, _) => await PreviewAsync();
         toolbar.Children.Add(publish);
+        var pageToggle = new CheckBox { Content = "ページ構成" };
+        pageToggle.Click += (_, _) => _pageInspector.SetOpen(pageToggle.IsChecked == true, _session.Snapshot, _selected);
+        toolbar.Children.Add(pageToggle);
         AddButton(toolbar, "＋本文", () => Insert(PartKind.Body));
         AddButton(toolbar, "＋見出し", () => Insert(PartKind.Heading));
         var designer = new Button { Content = "パーツ制作", Margin = new Thickness(0, 0, 4, 4) };
@@ -122,7 +127,12 @@ public sealed class EditorWindow : Window
         };
         var root = new Grid { Margin = new Thickness(12), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         root.Children.Add(toolbar);
-        Grid.SetRow(scroll, 1); root.Children.Add(scroll);
+        var editorArea = new DockPanel { LastChildFill = true };
+        _pageInspector.Width = 280;
+        DockPanel.SetDock(_pageInspector, Dock.Right);
+        editorArea.Children.Add(_pageInspector);
+        editorArea.Children.Add(scroll);
+        Grid.SetRow(editorArea, 1); root.Children.Add(editorArea);
         var footer = new StackPanel { Spacing = 4 };
         footer.Children.Add(_suggestions); footer.Children.Add(_status);
         Grid.SetRow(footer, 2); root.Children.Add(footer);
@@ -139,7 +149,7 @@ public sealed class EditorWindow : Window
                 _status.Text = "未保存の変更があります。保存するか、変更を破棄して閉じてください。";
             }
         };
-        Closed += (_, _) => { _imageCache.Dispose(); _lease.Dispose(); };
+        Closed += (_, _) => { _pageInspector.Dispose(); _imageCache.Dispose(); _lease.Dispose(); };
         _status.Text = warning ?? "紙面を直接編集できます。入力規則または @パーツ名 + 半角スペースでパーツに変換。";
         RenderParts(null, false);
     }
@@ -447,12 +457,25 @@ public sealed class EditorWindow : Window
     {
         if (!_rows.ContainsKey(id)) return;
         _selected = id;
-        if (!_rendering) RefreshInputSuggestions();
+        if (!_rendering)
+        {
+            RefreshInputSuggestions();
+            _pageInspector.Observe(_session.Snapshot, _selected);
+        }
         foreach (var row in _rows)
             if (row.Value.Children[0] is Border handle)
                 handle.Background = row.Key == id ? Brushes.LightSteelBlue : Brushes.Gainsboro;
         foreach (var pair in _inputs)
             pair.Value.BorderBrush = pair.Key == id ? Brushes.SteelBlue : Brushes.Transparent;
+    }
+
+    private void JumpToPart(Guid id)
+    {
+        if (!_rows.TryGetValue(id, out var row)) return;
+        Select(id);
+        var input = _inputs.GetValueOrDefault(id) ?? _fieldInputs.FirstOrDefault(p => p.Key.PartId == id).Value;
+        if (input is not null) input.Focus();
+        row.BringIntoView();
     }
 
     private TextBox CreateFieldInput(DocumentPart part, TemplateDefinition definition, TemplateElement element)
@@ -490,6 +513,8 @@ public sealed class EditorWindow : Window
         var paper = PaperSize.A4;
         var width = part.Placement?.Width ?? paper.Width - 2 * paper.Margin;
         var height = paper.Height - 2 * paper.Margin - (part.Placement?.Y ?? 0);
+        if (part.Placement is null && definition.Elements.Any(e => e.Sizing is TextSizing.WrapGrow or TextSizing.FreeWidth))
+            height *= PaginatedLayout.DefaultPageLimit;
         var diagnostic = TemplateCanvas.ApplySizing(canvas, definition, e => definition.ResolveText(e, part), width, height);
         if (diagnostic is null)
         {
@@ -717,6 +742,7 @@ public sealed class EditorWindow : Window
         _undo.IsEnabled = _session.CanUndo;
         _redo.IsEnabled = _session.CanRedo;
         RefreshInputSuggestions();
+        _pageInspector.Observe(_session.Snapshot, _selected);
     }
 
     private bool _previewOpen;
