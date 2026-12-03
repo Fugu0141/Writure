@@ -19,12 +19,12 @@ internal sealed class PublicationWindow : Window
         _publication = publication;
         Title = "出版プレビュー — Writure";
         Width = 900; Height = 800;
-        using var source = new MemoryStream(publication.RenderPreview());
-        var bitmap = new Bitmap(source);
-        Closed += (_, _) => bitmap.Dispose();
+        Bitmap? bitmap = null;
+        var pageIndex = 0;
+        Closed += (_, _) => bitmap?.Dispose();
         var picture = new Image
         {
-            Source = bitmap, Stretch = Stretch.Uniform,
+            Stretch = Stretch.Uniform,
             Width = publication.Page.Paper.Width * 96 / 72,
             Height = publication.Page.Paper.Height * 96 / 72,
             Margin = new Thickness(16),
@@ -39,6 +39,32 @@ internal sealed class PublicationWindow : Window
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         _export.Click += async (_, _) => await ExportAsync();
         bar.Children.Add(_export);
+        var previous = new Button { Content = "前のページ" };
+        var next = new Button { Content = "次のページ" };
+        var pageLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        void ShowPage(int index)
+        {
+            if (index < 0 || index >= publication.Pages.Length) return;
+            try
+            {
+                using var source = new MemoryStream(publication.RenderPreview(index));
+                var replacement = new Bitmap(source);
+                var old = bitmap;
+                bitmap = replacement;
+                picture.Source = replacement;
+                old?.Dispose();
+                pageIndex = index;
+                pageLabel.Text = $"{pageIndex + 1} / {publication.Pages.Length}";
+                previous.IsEnabled = pageIndex > 0;
+                next.IsEnabled = pageIndex + 1 < publication.Pages.Length;
+                _status.Text = $"A4 / {publication.Pages.Length}ページ / revision {publication.Revision} / {publication.FontDescription}" +
+                    (unsaved ? " / 未保存の編集内容を含みます" : "");
+            }
+            catch (Exception ex) { _status.Text = "プレビューを表示できません: " + ex.Message; }
+        }
+        previous.Click += (_, _) => ShowPage(pageIndex - 1);
+        next.Click += (_, _) => ShowPage(pageIndex + 1);
+        bar.Children.Add(previous); bar.Children.Add(pageLabel); bar.Children.Add(next);
         var close = new Button { Content = "閉じる" };
         close.Click += (_, _) => { if (_export.IsEnabled) Close(); };
         bar.Children.Add(close);
@@ -48,8 +74,7 @@ internal sealed class PublicationWindow : Window
         Grid.SetRow(scroll, 1); root.Children.Add(scroll);
         Grid.SetRow(_status, 2); root.Children.Add(_status);
         Content = root;
-        _status.Text = $"A4 / 1ページ / revision {publication.Revision} / {publication.FontDescription}" +
-            (unsaved ? " / 未保存の編集内容を含みます" : "");
+        ShowPage(0);
     }
 
     private async Task ExportAsync()

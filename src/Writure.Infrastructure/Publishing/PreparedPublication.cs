@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using SkiaSharp;
 using Writure.Core.Layout;
 using Writure.Core.Model;
@@ -12,14 +13,15 @@ public sealed class PreparedPublication : IDisposable
 {
     private readonly SkiaTextBackend _backend;
     private bool _disposed;
-    public PageLayout Page { get; }
+    public ImmutableArray<PageLayout> Pages { get; }
+    public PageLayout Page => Pages[0];
     public long Revision { get; }
     public Guid ProjectId { get; }
     public string FontDescription => _backend.FontDescription;
 
-    private PreparedPublication(ProjectSnapshot snapshot, PageLayout page, SkiaTextBackend backend)
+    private PreparedPublication(ProjectSnapshot snapshot, ImmutableArray<PageLayout> pages, SkiaTextBackend backend)
     {
-        Page = page; Revision = snapshot.Revision; ProjectId = snapshot.ProjectId; _backend = backend;
+        Pages = pages; Revision = snapshot.Revision; ProjectId = snapshot.ProjectId; _backend = backend;
     }
 
     public static PreparedPublication Create(ProjectSnapshot snapshot, IImageAssets? assets = null)
@@ -28,23 +30,25 @@ public sealed class PreparedPublication : IDisposable
         var backend = new SkiaTextBackend(snapshot, assets);
         try
         {
-            var result = new SinglePageLayout(backend).Arrange(snapshot, PaperSize.A4);
+            var result = new PaginatedLayout(backend).Arrange(snapshot, PaperSize.A4);
             if (!result.IsSuccess) throw new InvalidOperationException(result.Diagnostic);
-            return new(snapshot, result.Page!, backend);
+            return new(snapshot, result.Pages, backend);
         }
         catch { backend.Dispose(); throw; }
     }
 
-    public byte[] RenderPreview()
+    public byte[] RenderPreview(int pageIndex = 0)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (pageIndex < 0 || pageIndex >= Pages.Length) throw new ArgumentOutOfRangeException(nameof(pageIndex));
+        var page = Pages[pageIndex];
         const double scale = 96.0 / 72;
-        using var bitmap = new SKBitmap((int)Math.Ceiling(Page.Paper.Width * scale),
-            (int)Math.Ceiling(Page.Paper.Height * scale));
+        using var bitmap = new SKBitmap((int)Math.Ceiling(page.Paper.Width * scale),
+            (int)Math.Ceiling(page.Paper.Height * scale));
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.White);
         canvas.Scale((float)scale);
-        _backend.Draw(canvas, Page);
+        _backend.Draw(canvas, page);
         canvas.Flush();
         using var image = SKImage.FromBitmap(bitmap);
         using var data = image.Encode(SKEncodedImageFormat.Png, 100)

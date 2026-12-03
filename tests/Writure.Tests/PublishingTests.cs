@@ -33,6 +33,30 @@ public sealed class PublishingTests
     }
 
     [Fact]
+    public void MultiplePreparedPagesRenderAndExportAsOnePdf()
+    {
+        var part = DocumentPart.Create(text: string.Join("\n", Enumerable.Repeat("Hello Writure", 150)));
+        var snapshot = ProjectSnapshot.Create("Book") with { Parts = [part] };
+        using var publication = PreparedPublication.Create(snapshot);
+        Assert.True(publication.Pages.Length > 1);
+        Assert.Equal(150, publication.Pages.Sum(p => p.Lines.Length));
+        Assert.All(publication.Pages.SelectMany(p => p.Lines), l => Assert.Equal(part.Id, l.PartId));
+        Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, publication.RenderPreview(1).Take(8).ToArray());
+        Assert.Throws<ArgumentOutOfRangeException>(() => publication.RenderPreview(publication.Pages.Length));
+        var dir = RealTemp();
+        try
+        {
+            var path = Path.Combine(dir, "multipage.pdf");
+            publication.ExportPdf(path);
+            var pdf = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path));
+            Assert.Equal(publication.Pages.Length,
+                System.Text.RegularExpressions.Regex.Matches(pdf, @"/Type\s*/Page\b").Count);
+            Assert.EndsWith("%%EOF", pdf.TrimEnd());
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void FailedDestinationLeavesExistingFileIntact()
     {
         using var publication = PreparedPublication.Create(ProjectSnapshot.Create("Book"));

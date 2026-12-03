@@ -45,17 +45,51 @@ public sealed record LayoutResult(Guid ProjectId, long Revision, PageLayout? Pag
     public bool IsSuccess => Page is not null && Diagnostic is null;
 }
 
+public sealed record PaginatedLayoutResult(Guid ProjectId, long Revision,
+    ImmutableArray<PageLayout> Pages, string? Diagnostic)
+{
+    public bool IsSuccess => !Pages.IsDefaultOrEmpty && Diagnostic is null;
+}
+
+// Compatibility entry point for callers that explicitly require one page.
 public sealed class SinglePageLayout(ITextMeasurer measurer)
 {
     public LayoutResult Arrange(ProjectSnapshot snapshot, PaperSize paper)
     {
+        var result = new PaginatedLayout(measurer).Arrange(snapshot, paper, 1);
+        return new(result.ProjectId, result.Revision, result.IsSuccess ? result.Pages[0] : null, result.Diagnostic);
+    }
+
+    public static string PrintableText(string text) => PaginatedLayout.PrintableText(text);
+}
+
+public sealed class PaginatedLayout(ITextMeasurer measurer)
+{
+    public const int DefaultPageLimit = 2000;
+
+    public PaginatedLayoutResult Arrange(ProjectSnapshot snapshot, PaperSize paper, int pageLimit = DefaultPageLimit)
+    {
         snapshot.Validate();
         paper.Validate();
-        var lines = ImmutableArray.CreateBuilder<DrawLine>();
-        var commands = ImmutableArray.CreateBuilder<DrawCommand>();
+        if (pageLimit < 1 || pageLimit > DefaultPageLimit) throw new ArgumentOutOfRangeException(nameof(pageLimit));
+        var pages = new List<(ImmutableArray<DrawLine>.Builder Lines, ImmutableArray<DrawCommand>.Builder Commands)>();
+        pages.Add((ImmutableArray.CreateBuilder<DrawLine>(), ImmutableArray.CreateBuilder<DrawCommand>()));
+        var (lines, commands) = pages[0];
         var y = paper.Margin;
         var printableWidth = paper.Width - 2 * paper.Margin;
-        LayoutResult Fail(string message) => new(snapshot.ProjectId, snapshot.Revision, null, message);
+        PaginatedLayoutResult Fail(string message) => new(snapshot.ProjectId, snapshot.Revision, [], message);
+        bool NextPage()
+        {
+            if (pages.Count >= pageLimit) return false;
+            lines = ImmutableArray.CreateBuilder<DrawLine>();
+            commands = ImmutableArray.CreateBuilder<DrawCommand>();
+            pages.Add((lines, commands));
+            y = paper.Margin;
+            return true;
+        }
+        const double epsilon = 0.00001;
+        var printableHeight = paper.Height - 2 * paper.Margin;
+        var bottom = paper.Height - paper.Margin;
 
         // Flow first, fixed overlay second. Fixed parts do not consume flow space.
         foreach (var part in snapshot.Parts.Where(p => p.Placement is null)
@@ -68,6 +102,8 @@ public sealed class SinglePageLayout(ITextMeasurer measurer)
             var flowY = y;
             if (fixedPosition is not null)
             {
+                // Existing fixed coordinates refer to page one; no implicit migration.
+                (lines, commands) = pages[0];
                 if (fixedPosition.X + fixedPosition.Width > printableWidth + 0.00001 ||
                     fixedPosition.Y >= paper.Height - 2 * paper.Margin)
                     return Fail("自由配置パーツが印刷可能範囲外にあります。");
@@ -81,9 +117,12 @@ public sealed class SinglePageLayout(ITextMeasurer measurer)
                 {
                     measured = new TemplateSizing(measurer).Resolve(definition,
                         element => definition.ResolveText(element, part), availableWidth,
-                        paper.Height - paper.Margin - y);
+                        fixedPosition is null ? printableHeight : bottom - y);
                 }
                 catch (InvalidDataException ex) { return Fail($"自作パーツ {definition.Name}: {ex.Message}"); }
+                // Complex templates remain indivisible at this checkpoint.
+                if (fixedPosition is null && y + measured.Height > bottom + epsilon && !NextPage())
+                    return Fail("ページ数の上限を超えています。");
                 foreach (var item in measured.Elements)
                 {
                     var element = item.Source;
@@ -124,7 +163,7 @@ public sealed class SinglePageLayout(ITextMeasurer measurer)
                         return Fail("文字計測結果が不正です。");
                     if (width > availableWidth && line.Length != 0)
                     {
-                        if (!Emit(line.ToString())) return Fail("1ページに収まりません。自動ページ分割は未実装です。");
+                        if (!Emit(line.ToString())) return Fail("文字が印刷可能な高さまたはページ数の上限に収まりません。");
                         line.Clear();
                         if (!TryExtent(element, style, out width, out _))
                             return Fail("文字計測結果が不正です。");
@@ -132,14 +171,18 @@ public sealed class SinglePageLayout(ITextMeasurer measurer)
                     if (width > availableWidth) return Fail("紙面幅に収まらない文字があります。");
                     line.Append(element);
                 }
-                if (!Emit(line.ToString())) return Fail("1ページに収まりません。自動ページ分割は未実装です。");
+                if (!Emit(line.ToString())) return Fail("文字が印刷可能な高さまたはページ数の上限に収まりません。");
             }
             y = fixedPosition is null ? y + 6 : flowY; // Overlay does not advance flow.
 
             bool Emit(string text)
             {
-                if (y + metrics.AboveBaseline + metrics.BelowBaseline > paper.Height - paper.Margin)
-                    return false;
+                var inkHeight = metrics.AboveBaseline + metrics.BelowBaseline;
+                if (inkHeight > printableHeight + epsilon) return false;
+                if (y + inkHeight > bottom + epsilon)
+                {
+                    if (fixedPosition is not null || !NextPage()) return false;
+                }
                 if (!TryExtent(text, style, out _, out var left)) return false;
                 var draw = new DrawLine(part.Id, text, style, startX - left, y + metrics.AboveBaseline);
                 lines.Add(draw); commands.Add(draw);
@@ -147,7 +190,8 @@ public sealed class SinglePageLayout(ITextMeasurer measurer)
                 return true;
             }
         }
-        return new(snapshot.ProjectId, snapshot.Revision, new PageLayout(paper, lines.ToImmutable(), commands.ToImmutable()), null);
+        return new(snapshot.ProjectId, snapshot.Revision,
+            pages.Select(p => new PageLayout(paper, p.Lines.ToImmutable(), p.Commands.ToImmutable())).ToImmutableArray(), null);
     }
 
     // Preserve the source; CRLF/CR and tabs are normalized only for the output.
