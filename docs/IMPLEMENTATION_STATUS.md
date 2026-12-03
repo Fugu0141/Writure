@@ -1,4 +1,4 @@
-# Checkpoint 05c — adaptive text sizing
+# Checkpoint 05d — bounded dimension controls
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -11,7 +11,7 @@ dotnet run --project src/Writure.Desktop
 dotnet test tests/Writure.Tests
 ```
 
-Checkpoint 01 commit 542d65d passed GitHub Actions on Windows, Linux and macOS (run 47113050060). Checkpoint 02 commit a3c617f passed GitHub Actions on Windows, Linux and macOS (run 47113732088). Checkpoint 03 commit 00b57fe passed GitHub Actions on Windows, Linux and macOS (run 47114465606). Checkpoint 04 commit 9b05155 passed all three CI jobs (run 47115352735). Checkpoint 05 commit eb7ce6f passed all three CI jobs (run 47116270874). Checkpoint 05b final fix b22e969 passed all three CI jobs (run 47117382677). Checkpoint 05c adds adaptive text sizing tests. Windows interactive testing is not yet performed.
+Checkpoint 01 commit 542d65d passed GitHub Actions on Windows, Linux and macOS (run 47113050060). Checkpoint 02 commit a3c617f passed GitHub Actions on Windows, Linux and macOS (run 47113732088). Checkpoint 03 commit 00b57fe passed GitHub Actions on Windows, Linux and macOS (run 47114465606). Checkpoint 04 commit 9b05155 passed all three CI jobs (run 47115352735). Checkpoint 05 commit eb7ce6f passed all three CI jobs (run 47116270874). Checkpoint 05b final fix b22e969 passed all three CI jobs (run 47117382677). Checkpoint 05c final fix a5ed1ff passed GitHub Actions on all three OSes (run 47118390949). Windows interactive testing is not yet performed.
 
 ## Editing
 
@@ -37,7 +37,9 @@ The Part Editor registers a named fixed-size root (points) and ordered text/rect
 
 Checkpoint 05c adds four text sizing modes: Manual (fixed dimensions; overflow rejected), ShrinkToFit (fixed dimensions, reduce font in deterministic 0.25 pt steps down to the configured minimum), WrapGrow (fixed width, expand height), and FreeWidth (expand width up to the configured limit and printable width, then wrap and grow vertically). All use the same Core measurement algorithm. Root size grows to contain children; rectangles exactly matching the original root expand with it; previously separate elements that would newly overlap cause an explicit diagnostic, with no automatic repositioning. Previously intentional overlaps remain allowed. Fixed placement retains its configured root width; expansion beyond the remaining paper height fails. The working editor updates native controls in place when adaptive sizing succeeds, while preserving the last valid dimensions and input text on failure. The draft preview applies measured geometry but its drag outline shows design-time bounds. Actual native input metrics can still differ from publication. Sizing is synchronous, with provisional 6–72 pt font limits, 480 pt maximum configured width, and 100,000 characters per measured field. Page splitting remains pending.
 
-Sliders for dimensions, richer image editing, asset replacement/recovery UI, named triggers, definition version updates, and Windows interactive validation remain pending. Invalid draft edits do not replace the last valid preview; switching selection may discard an invalid field value.
+Checkpoint 05d adds bidirectionally synchronized numeric fields and sliders for root and child widths/heights, minimum font size and free-width maximum. Root sliders cannot shrink past existing child bounds; child sliders cannot grow beyond the root or the configured maximum width. Mode-specific sliders are disabled outside their mode. Invalid typed values are reported rather than silently clamped, and the entire candidate definition is validated before the selected child is replaced. Preview uses the last valid geometry when a draft cannot be measured. The new controls still require Windows interactive validation.
+
+Richer image editing, asset replacement/recovery UI, named triggers, definition version updates, and Windows interactive validation remain pending. Invalid draft edits do not replace the last valid preview; switching selection may discard an invalid field value.
 
 ## Storage format 6 (development)
 
@@ -56,4 +58,4 @@ The existing generation save, exclusive file handle, recent-index independence, 
 5. Insert at first/middle/last gaps. Drag across variable-height parts in IL ON, reverse direction, release and undo; cancel with Esc and pointer capture loss. Toggle OFF without moving; drag a part to a fixed location, save/reopen, compare preview/PDF, return to flow and undo.
 6. Inspect A4 surface at multiple DPI settings. Open publication preview and export PDF; compare page size, Japanese glyphs, selectable text, line positions, and missing-font/overflow handling. Confirm a failed export does not replace an existing PDF.
 
-S0 remains open (Windows IME/DPI, Japanese PDF extraction/embedding, licensing); S1 now has basic standard parts and history, but selection/IME, natural history and shared editor layout remain incomplete. S2 launcher/storage and initial single-page PDF are implemented provisionally; recovery UI pending. S3 has initial insertion gaps, vertical IL, free-placement overlay and undo; interactive validation and refinements remain open. S4 has text/rectangle/image elements, direct geometry editing, live numeric preview and reuse; adaptive sizing is now implemented provisionally; interactive validation and dimension sliders remain open. S5–S7 remain open. No release criteria are waived.
+S0 remains open (Windows IME/DPI, Japanese PDF extraction/embedding, licensing); S1 now has basic standard parts and history, but selection/IME, natural history and shared editor layout remain incomplete. S2 launcher/storage and initial single-page PDF are implemented provisionally; recovery UI pending. S3 has initial insertion gaps, vertical IL, free-placement overlay and undo; interactive validation and refinements remain open. S4 has text/rectangle/image elements, direct geometry editing, live numeric preview and reuse; adaptive sizing is now implemented provisionally; interactive validation remains open. S5–S7 remain open. No release criteria are waived.
