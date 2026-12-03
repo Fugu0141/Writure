@@ -285,5 +285,33 @@ public sealed class ProjectTests : IDisposable
         Assert.Equal("", reopened.Snapshot.Parts[0].FieldValues!.Value[0].Text);
     }
 
+    [Fact]
+    public void TemplateVersionsAndOldInstancesSurviveSaveAndReopen()
+    {
+        string entry;
+        using (var project = _store.Create(_temp, "Versions"))
+        {
+            entry = project.EntryPath;
+            var s = new DocumentSession(project.Snapshot);
+            var field = new Writure.Core.Templates.TemplateElement(Guid.NewGuid(), Writure.Core.Templates.ElementKind.Text,
+                0, 0, 100, 30, 0xff000000, "", "body");
+            var t = new Writure.Core.Templates.TemplateDefinition(Guid.NewGuid(), 1, "Note", 100, 30, [field]);
+            s.RegisterTemplate(t);
+            var a = s.InsertTemplate(null, t.Reference);
+            s.ReplaceFieldText(a, field.Id, "old");
+            var newer = t with { Version = 2, Name = "Point" };
+            s.RegisterTemplateVersion(newer);
+            var b = s.InsertTemplate(a, newer.Reference);
+            s.ReplaceFieldText(b, field.Id, "new");
+            project.Save(s.Snapshot);
+        }
+        using var reopened = _store.Open(entry);
+        Assert.Equal(2, reopened.Snapshot.Definitions.Length);
+        Assert.Equal(1, reopened.Snapshot.Parts[0].Template!.Version);
+        Assert.Equal(2, reopened.Snapshot.Parts[1].Template!.Version);
+        Assert.Equal("old", reopened.Snapshot.Parts[0].FieldValues!.Value[0].Text);
+        Assert.Equal("new", reopened.Snapshot.Parts[1].FieldValues!.Value[0].Text);
+    }
+
     public void Dispose() => Directory.Delete(_temp, recursive: true);
 }

@@ -13,7 +13,8 @@ public static class NamedInput
         if (previous.Kind != PartKind.Body || previous.Template is not null || previous.Placement is not null ||
             !previous.Text.StartsWith('@') || text != previous.Text + " ") return false;
         var name = previous.Text[1..];
-        return snapshot.Definitions.Any(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
+        return snapshot.Definitions.GroupBy(d => d.Id).Select(g => g.MaxBy(d => d.Version)!)
+            .Any(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
     }
 
     public static DocumentPart Convert(DocumentPart source, string input, ProjectSnapshot snapshot)
@@ -25,8 +26,8 @@ public static class NamedInput
         var header = lines[0][1..];
         var separator = header.IndexOf(' ');
         var name = separator < 0 ? header : header[..separator];
-        var definition = snapshot.Definitions.Where(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase))
-            .MaxBy(d => d.Version) ?? throw new InvalidDataException("指定のパーツが登録されていません。");
+        var definition = snapshot.Definitions.GroupBy(d => d.Id).Select(g => g.MaxBy(d => d.Version)!)
+            .FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidDataException("指定のパーツが登録されていません。");
         var fields = definition.DefaultFields();
         var elements = definition.Elements.Where(e => e.IsField).ToArray();
         var values = new Dictionary<Guid, string>();

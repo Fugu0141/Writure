@@ -67,6 +67,9 @@ public sealed class EditorWindow : Window
         var designer = new Button { Content = "パーツ制作", Margin = new Thickness(0, 0, 4, 4) };
         designer.Click += async (_, _) => await DesignPartAsync();
         toolbar.Children.Add(designer);
+        var versions = new Button { Content = "パーツ版管理", Margin = new Thickness(0, 0, 4, 4) };
+        versions.Click += async (_, _) => await ManageTemplateVersionsAsync();
+        toolbar.Children.Add(versions);
         var rules = new Button { Content = "入力規則", Margin = new Thickness(0, 0, 4, 4) };
         rules.Click += async (_, _) => await EditInputRulesAsync();
         toolbar.Children.Add(rules);
@@ -523,6 +526,50 @@ public sealed class EditorWindow : Window
         }
         catch (Exception ex) { _status.Text = "入力規則を更新できません: " + ex.Message; }
         finally { _rulesOpen = false; UpdateState(); }
+    }
+
+    private async Task ManageTemplateVersionsAsync()
+    {
+        if (_designOpen) return;
+        _designOpen = true;
+        try
+        {
+            CancelDrag(); FlushInputs();
+            var revision = _session.Snapshot.Revision;
+            var selected = _selected;
+            var request = await new TemplateVersionsWindow(_session.Snapshot, selected)
+                .ShowDialog<VersionRequest?>(this);
+            if (request is null) return;
+            if (_session.Snapshot.Revision != revision)
+                throw new InvalidOperationException("文書が変更されました。版管理を開き直してください。");
+            if (request.Action == VersionAction.Edit)
+            {
+                var latest = TemplateVersions.Latest(_session.Snapshot, request.TemplateId);
+                var result = await new PartEditorWindow(latest, _lease.ReadImage).ShowDialog<PartEditorResult?>(this);
+                if (result is null) return;
+                if (_session.Snapshot.Revision != revision)
+                    throw new InvalidOperationException("文書が変更されました。新版登録をやり直してください。");
+                var probe = new DocumentSession(_session.Snapshot);
+                probe.RegisterTemplateVersion(result.Definition);
+                foreach (var pair in result.Images)
+                    if (_lease.StoreImage(pair.Value) != pair.Key)
+                        throw new InvalidDataException("画像素材の識別子が一致しません。");
+                _session.RegisterTemplateVersion(result.Definition);
+                _status.Text = $"v{result.Definition.Version} を登録しました。既存パーツは旧版のままです。";
+            }
+            else
+            {
+                if (request.Action == VersionAction.ApplySelected && selected is null)
+                    throw new InvalidOperationException("反映対象が選択されていません。");
+                _session.ApplyLatestTemplate(request.TemplateId,
+                    request.Action == VersionAction.ApplySelected ? selected : null);
+                RenderParts(selected, false);
+                _status.Text = "最新版を反映しました。元に戻すことができます。";
+            }
+            _discardButton.IsVisible = false;
+        }
+        catch (Exception ex) { _status.Text = "パーツ版管理: " + ex.Message; }
+        finally { _designOpen = false; UpdateState(); }
     }
 
     private bool _designOpen;

@@ -18,7 +18,8 @@ internal sealed record PartEditorResult(TemplateDefinition Definition, IReadOnly
 // A draft is local to this window. No project mutation occurs until validation and confirmation.
 internal sealed class PartEditorWindow : Window
 {
-    private readonly Guid _id = Guid.NewGuid();
+    private readonly Guid _id;
+    private readonly int _version;
     private readonly List<TemplateElement> _elements = [];
     private readonly Dictionary<string, byte[]> _images = new();
     private readonly TemplateImageCache _imageCache;
@@ -62,11 +63,14 @@ internal sealed class PartEditorWindow : Window
     private readonly Border _preview = new() { Background = Brushes.White, BorderBrush = Brushes.Gray,
         BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(2) };
 
-    public PartEditorWindow()
+    public PartEditorWindow(TemplateDefinition? previous = null, Func<string, byte[]>? readExisting = null)
     {
-        _imageCache = new TemplateImageCache(id => _images[id]);
+        _id = previous?.Id ?? Guid.NewGuid();
+        _version = previous is null ? 1 : checked(previous.Version + 1);
+        _imageCache = new TemplateImageCache(id => _images.TryGetValue(id, out var bytes)
+            ? bytes : readExisting?.Invoke(id) ?? throw new FileNotFoundException("画像素材がありません。"));
         Closed += (_, _) => _imageCache.Dispose();
-        Title = "パーツ制作 — Writure"; Width = 1000; Height = 760; MinWidth = 650;
+        Title = previous is null ? "パーツ制作 — Writure" : $"パーツ編集（v{previous.Version} → v{_version}） — Writure"; Width = 1000; Height = 760; MinWidth = 650;
         var form = new StackPanel { Spacing = 6, Margin = new Thickness(12) };
         AddField(form, "パーツ名（空白なし）", _name);
         AddSliderField(form, "ルート幅 (pt)", _width);
@@ -117,11 +121,11 @@ internal sealed class PartEditorWindow : Window
         right.Children.Add(_sizingStatus);
         right.Children.Add(_status);
         var buttons = new WrapPanel();
-        Button(buttons, "登録", () => Try(() =>
+        Button(buttons, previous is null ? "登録" : "新版として登録", () => Try(() =>
         {
             if (_picking || _dragPointer is not null) return;
             ApplyElement(); var result = Build(); result.Validate();
-            var used = result.Elements.Select(e => e.ImageId).OfType<string>().Distinct()
+            var used = result.Elements.Select(e => e.ImageId).OfType<string>().Distinct().Where(_images.ContainsKey)
                 .ToDictionary(id => id, id => _images[id]);
             Close(new PartEditorResult(result, used));
         }));
@@ -139,7 +143,19 @@ internal sealed class PartEditorWindow : Window
             if (e.Key == Key.Escape && _dragPointer is not null)
             { CancelGeometryDrag(); e.Handled = true; }
         };
-        AddElement(ElementKind.Text);
+        if (previous is null) AddElement(ElementKind.Text);
+        else
+        {
+            _loading = true;
+            try
+            {
+                _name.Text = previous.Name;
+                _width.Text = N(previous.Width); _height.Text = N(previous.Height);
+                _elements.AddRange(previous.Elements);
+            }
+            finally { _loading = false; }
+            RefreshList(0); Refresh();
+        }
     }
 
     private static void AddField(Panel panel, string title, Control input)
@@ -220,7 +236,7 @@ internal sealed class PartEditorWindow : Window
         return 0xff000000 | rgb;
     }
 
-    private TemplateDefinition Build() => new(_id, 1, _name.Text ?? "", Number(_width), Number(_height), _elements.ToImmutableArray());
+    private TemplateDefinition Build() => new(_id, _version, _name.Text ?? "", Number(_width), Number(_height), _elements.ToImmutableArray());
 
     private void Try(Action action)
     {

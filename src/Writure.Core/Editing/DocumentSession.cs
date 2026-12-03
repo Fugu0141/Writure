@@ -127,6 +127,13 @@ public sealed class DocumentSession
         ApplySnapshot(Snapshot with { TemplateDefinitions = Snapshot.Definitions.Add(definition) });
     }
 
+    public void RegisterTemplateVersion(TemplateDefinition definition) =>
+        ApplySnapshot(Snapshot with { TemplateDefinitions = TemplateVersions.Add(Snapshot, definition) });
+
+    // Null partId explicitly requests all instances of this template in the project.
+    public void ApplyLatestTemplate(Guid templateId, Guid? partId) =>
+        Apply(TemplateVersions.ApplyLatest(Snapshot, templateId, partId));
+
     public Guid InsertTemplate(Guid? after, TemplateReference reference)
     {
         var definition = Snapshot.GetTemplate(reference);
