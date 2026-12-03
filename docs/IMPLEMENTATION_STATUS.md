@@ -1,4 +1,4 @@
-# Checkpoint 08g — release readiness and editing keyboard paths
+# Checkpoint 09a — direct insertion and writing navigation
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -114,6 +114,10 @@ NuGet audit explicitly includes transitive packages. A separate CI dependency-au
 ## Release readiness and editing keyboard paths (Checkpoint 08g)
 
 RELEASE_READINESS.md maps all 18 acceptance criteria to implementation and missing verification. CI 47137485267 passed all build/test jobs and the Windows package but failed strict audit on Tmds.DBus.Protocol 0.21.2 (GHSA-xrw6-gwf8-vvr9); a direct reference to the patched backport 0.21.3 is added without suppressing warnings. Selection handles are focusable and Delete removes a part only when its own handle has focus. Ctrl+Enter and Ctrl+Shift+Enter insert a body after/before a focused part, and Ctrl+Enter on an insertion button creates a body there. A click without drag focuses the handle rather than rebuilding all input controls. Plain Enter/Tab and text Delete remain native. Tests cover insert-before/after identity, undo and rejection of invalid IDs. Direct gap input, physical fragment editing, font persistence, GUI verification and release authorization remain open.
+
+## Direct insertion and writing navigation (Checkpoint 09a)
+
+08g commit afddf86 passed all five CI jobs, including strict dependency audit and Windows ZIP smoke (run 47138268200). Every flow gap has a native editing-only input alongside its existing + menu. Empty gaps do not create document parts or enter publication. First nonempty native TextChanged creates one flowing body with exact text in a single undo entry; subsequent sequential trigger input uses the existing interpreter. Pending gap text is flushed before commands/save/close. WritingNavigation maps logical fields and flow gaps by stable IDs and skips absolute overlays; Tab/Shift+Tab moves between these inputs, and fixed templates navigate their own fields. The existing explicit Ctrl+Enter shortcuts remain. Gap height is unchanged for drag calculations. Native composition behavior, focus and key handling remain to be validated on Windows; direct insertion currently recreates controls after first committed text and does not promise caret/IME continuity. No storage format change.
 
 ## Storage format 9 (development)
 

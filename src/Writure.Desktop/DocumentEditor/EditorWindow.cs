@@ -51,6 +51,7 @@ public sealed class EditorWindow : Window
     private Point _dragStart;
     private bool _dragMoved;
     private readonly Dictionary<Guid, TextBox> _inputs = new();
+    private readonly Dictionary<Guid, TextBox> _gapInputs = new();
     private readonly Dictionary<Guid, Canvas> _templateCanvases = new();
     private readonly Dictionary<Guid, string> _sizingDiagnostics = new();
     private readonly Dictionary<(Guid PartId, Guid FieldId), TextBox> _fieldInputs = new();
@@ -171,6 +172,11 @@ public sealed class EditorWindow : Window
         Closing += (_, e) =>
         {
             CancelDrag();
+            if (!_discard)
+            {
+                try { FlushInputs(); }
+                catch (Exception ex) { e.Cancel = true; _status.Text = "入力を確定できません: " + ex.Message; return; }
+            }
             if (!_discard && _session.IsDirty)
             {
                 e.Cancel = true;
@@ -286,6 +292,7 @@ public sealed class EditorWindow : Window
 
     private void ShowFlow(ImmutableArray<Guid> order)
     {
+        _gapInputs.Clear();
         _parts.Children.Clear();
         _parts.Children.Add(CreateGap(null));
         foreach (var id in order)
@@ -328,7 +335,38 @@ public sealed class EditorWindow : Window
                 e.Handled = true;
             }
         };
-        return button;
+        var input = new TextBox
+        {
+            Watermark = "ここに入力…", Height = GapHeight, MinHeight = 0,
+            FontSize = 12, Padding = new Thickness(3, 0), BorderThickness = new Thickness(0),
+            Foreground = Brushes.Black, Background = Brushes.Transparent, AcceptsReturn = false,
+            IsUndoEnabled = false
+        };
+        var key = after ?? Guid.Empty;
+        _gapInputs.Add(key, input);
+        input.TextChanged += (_, _) =>
+        {
+            if (_rendering || _dragPointer is not null ||
+                !_gapInputs.TryGetValue(key, out var current) || current != input ||
+                string.IsNullOrEmpty(input.Text)) return;
+            try
+            {
+                FlushNativeInputs();
+                var inserted = _session.InsertGapText(after, input.Text);
+                if (inserted is Guid id)
+                {
+                    RenderParts(id);
+                    _discardButton.IsVisible = false;
+                    _status.Text = "本文を挿入しました。";
+                }
+            }
+            catch (Exception ex) { _status.Text = "挿入できません（入力欄に保持）: " + ex.Message; }
+        };
+        var gap = new Grid { ColumnDefinitions = new ColumnDefinitions("26,*"), Height = GapHeight };
+        button.Width = 26; button.Padding = new Thickness(0);
+        gap.Children.Add(button);
+        Grid.SetColumn(input, 1); gap.Children.Add(input);
+        return gap;
     }
 
     private void BeginDrag(Guid id, Grid row, PointerPressedEventArgs e)
@@ -745,12 +783,31 @@ public sealed class EditorWindow : Window
     }
 
     // Flush pending TextChanged events before commands, without interpreting pasted prefixes.
-    private void FlushInputs()
+    private void FlushNativeInputs()
     {
         foreach (var pair in _inputs)
             _session.ReplacePartText(pair.Key, pair.Value.Text ?? "");
         foreach (var pair in _fieldInputs)
             _session.ReplaceFieldText(pair.Key.PartId, pair.Key.FieldId, pair.Value.Text ?? "");
+    }
+
+    private void FlushInputs()
+    {
+        FlushNativeInputs();
+        // TextChanged can be deferred by the framework. Do not lose text if a
+        // command/save/close arrives before the first gap event is delivered.
+        Guid? inserted = null;
+        foreach (var pair in _gapInputs.ToArray())
+        {
+            if (string.IsNullOrEmpty(pair.Value.Text)) continue;
+            var id = _session.InsertGapText(pair.Key == Guid.Empty ? null : pair.Key, pair.Value.Text);
+            if (id is not null)
+            {
+                inserted = id;
+                pair.Value.Text = "";
+            }
+        }
+        if (inserted is Guid target) RenderParts(target, false);
     }
 
     private void ConvertNamedInput() => RunCommand(() =>
@@ -797,6 +854,11 @@ public sealed class EditorWindow : Window
             if (e.Key == Key.Escape) { CancelDrag(); e.Handled = true; }
             return;
         }
+        if (e.Key == Key.Tab && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift &&
+            MoveWritingFocus(e.KeyModifiers == KeyModifiers.Shift))
+        {
+            e.Handled = true; return;
+        }
         // Delete only removes an instance when its dedicated selection handle
         // owns keyboard focus. TextBox Delete remains native in every field.
         if (_selected is Guid selected && _rows.TryGetValue(selected, out var row))
@@ -831,6 +893,28 @@ public sealed class EditorWindow : Window
         else if (e.Key == Key.Y) History(true);
         else return;
         e.Handled = true;
+    }
+
+    private bool MoveWritingFocus(bool reverse)
+    {
+        WritingTarget? current = null;
+        foreach (var pair in _gapInputs)
+            if (pair.Value.IsFocused && string.IsNullOrEmpty(pair.Value.Text))
+                current = new(pair.Key == Guid.Empty ? null : pair.Key, IsGap: true);
+        foreach (var pair in _inputs)
+            if (pair.Value.IsFocused && pair.Value.Text == _session.Snapshot.Parts.First(p => p.Id == pair.Key).Text)
+                current = new(pair.Key);
+        foreach (var pair in _fieldInputs)
+            if (pair.Value.IsFocused)
+                current = new(pair.Key.PartId, pair.Key.FieldId);
+        if (current is not { } from || WritingNavigation.Adjacent(_session.Snapshot, from, reverse) is not { } next)
+            return false;
+        TextBox? target = next.IsGap ? _gapInputs.GetValueOrDefault(next.PartId ?? Guid.Empty) :
+            next.PartId is Guid id ? next.FieldId is Guid field ? _fieldInputs.GetValueOrDefault((id, field)) :
+                _inputs.GetValueOrDefault(id) : null;
+        if (target is null || !target.Focus()) return false;
+        target.BringIntoView();
+        return true;
     }
 
     private bool HandleCompletionKey(Key key)

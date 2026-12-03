@@ -78,6 +78,20 @@ public sealed class DocumentSession
         return part.Id;
     }
 
+    // The empty insertion cursor is UI only. The first committed text creates
+    // a single logical body and one undo entry; longer pastes remain literal.
+    public Guid? InsertGapText(Guid? after, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (text.Length == 0) return null;
+        var index = after.HasValue ? IndexOf(after.Value) + 1 : 0;
+        if (after.HasValue && Snapshot.Parts[index - 1].Placement is not null)
+            throw new InvalidOperationException("流し込みの挿入位置ではありません。");
+        var part = DocumentPart.Create(text: text);
+        Apply(Snapshot.Parts.Insert(index, part));
+        return part.Id;
+    }
+
     public Guid InsertBefore(Guid before, PartKind kind)
     {
         var index = IndexOf(before);
