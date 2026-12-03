@@ -60,6 +60,29 @@ public sealed class TemplateLayoutTests
     }
 
     [Fact]
+    public void PublicationRetainsOldStyleUntilExplicitMigration()
+    {
+        var t = new TemplateDefinition(Guid.NewGuid(), 1, "Note", 80, 30,
+            [new(Guid.NewGuid(), ElementKind.Text, 0, 0, 80, 20, 0xff111111, "", "body")]);
+        var s = new DocumentSession(ProjectSnapshot.Create("Book"));
+        s.RegisterTemplate(t);
+        var a = s.InsertTemplate(null, t.Reference);
+        s.ReplaceFieldText(a, t.Elements[0].Id, "ABC");
+        var newer = t with { Version = 2, Elements = [t.Elements[0] with { Color = 0xff445566 }] };
+        s.RegisterTemplateVersion(newer);
+        var layout = new SinglePageLayout(new FixedMeasurer());
+        var before = layout.Arrange(s.Snapshot, new(100, 100, 5));
+        Assert.True(before.IsSuccess);
+        Assert.Equal(0xff111111u, before.Page!.Lines.Single(l => l.Text == "ABC").Style.Color);
+        s.ApplyLatestTemplate(t.Id, a);
+        var after = layout.Arrange(s.Snapshot, new(100, 100, 5));
+        Assert.True(after.IsSuccess);
+        Assert.Equal(0xff445566u, after.Page!.Lines.Single(l => l.Text == "ABC").Style.Color);
+        Assert.True(s.Undo());
+        Assert.Equal(t.Reference, s.Snapshot.Parts[0].Template);
+    }
+
+    [Fact]
     public void OverflowFailsWithoutPartialPage()
     {
         var t = new TemplateDefinition(Guid.NewGuid(), 1, "Note", 80, 40,
