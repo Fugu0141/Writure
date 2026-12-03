@@ -115,12 +115,36 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                 MeasuredTemplate measured;
                 try
                 {
+                    var splittable = fixedPosition is null &&
+                        definition.Elements.Any(e => e.Sizing is TextSizing.WrapGrow or TextSizing.FreeWidth);
                     measured = new TemplateSizing(measurer).Resolve(definition,
                         element => definition.ResolveText(element, part), availableWidth,
-                        fixedPosition is null ? printableHeight : bottom - y);
+                        fixedPosition is not null ? bottom - y :
+                        splittable ? printableHeight * pageLimit : printableHeight);
+                    if (measured.Height > printableHeight + epsilon && splittable)
+                    {
+                        var split = TemplatePagination.Split(part.Id, definition, measured, measurer,
+                            bottom - y, printableHeight, pageLimit - pages.Count + 1);
+                        if (split.FirstOnNewPage && !NextPage())
+                            return Fail("ページ数の上限を超えています。");
+                        for (var i = 0; i < split.Fragments.Length; i++)
+                        {
+                            if (i != 0 && !NextPage()) return Fail("ページ数の上限を超えています。");
+                            var fragment = split.Fragments[i];
+                            foreach (var command in fragment.Commands)
+                            {
+                                var draw = TemplatePagination.Translate(command, startX, y);
+                                commands.Add(draw);
+                                if (draw is DrawLine line) lines.Add(line);
+                            }
+                            y += fragment.Height;
+                        }
+                        y += 6;
+                        continue;
+                    }
                 }
                 catch (InvalidDataException ex) { return Fail($"自作パーツ {definition.Name}: {ex.Message}"); }
-                // Complex templates remain indivisible at this checkpoint.
+                // Parts fitting one full page remain together.
                 if (fixedPosition is null && y + measured.Height > bottom + epsilon && !NextPage())
                     return Fail("ページ数の上限を超えています。");
                 foreach (var item in measured.Elements)
