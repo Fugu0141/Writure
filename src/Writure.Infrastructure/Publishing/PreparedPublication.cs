@@ -64,6 +64,19 @@ public sealed class PreparedPublication : IDisposable
         return PageHitTesting.Find(Pages[pageIndex], _backend, point);
     }
 
+    public PageInputRegion? InputRegion(int pageIndex, Guid partId, Guid? fieldId)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (pageIndex < 0 || pageIndex >= Pages.Length) throw new ArgumentOutOfRangeException(nameof(pageIndex));
+        return PageInputRegion.Find(Pages[pageIndex], _backend, partId, fieldId);
+    }
+
+    public string InputFontFamily(TextStyle style)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _backend.FontFamily(style.Kind);
+    }
+
     public void ExportPdf(string outputPath)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

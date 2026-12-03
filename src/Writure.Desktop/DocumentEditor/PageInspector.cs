@@ -27,6 +27,8 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly Canvas _editLayer = new() { ClipToBounds = true };
     private readonly CheckBox _editMode = new() { Content = "紙面編集（試作）" };
     private PageEditOverlay? _overlay;
+    private PageInputRegion? _overlayRegion;
+    private string? _overlayFont;
     private bool _central;
     private readonly Grid _pageSurface = new();
     private readonly TextBlock _heading = new() { FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap };
@@ -187,6 +189,7 @@ internal sealed class PageInspector : Border, IDisposable
             {
                 _pageLabel.Text = $"{_page + 1} / {result.Index.PageCount}";
                 _status.Text = $"紙面更新済み / revision {snapshot.Revision}";
+                UpdateOverlayRegion();
             }
             else
             {
@@ -239,8 +242,22 @@ internal sealed class PageInspector : Border, IDisposable
         DisableNavigation();
         _editingChanged(true);
         _status.Text = "紙面編集：入力を逐次反映し、紙面を更新します。";
-        PositionOverlay();
+        UpdateOverlayRegion();
         Dispatcher.UIThread.Post(() => { if (_overlay == overlay) overlay.FocusAtSource(); });
+    }
+
+    private void UpdateOverlayRegion()
+    {
+        _overlayRegion = null; _overlayFont = null;
+        if (_overlay is not { } overlay || _publication is null) return;
+        try
+        {
+            var target = overlay.Draft.Target;
+            _overlayRegion = _publication.InputRegion(_page, target.PartId, target.FieldId);
+            if (_overlayRegion is { } region) _overlayFont = _publication.InputFontFamily(region.Style);
+        }
+        catch (Exception ex) { _status.Text = "編集位置を再計測できません（入力は継続できます）: " + ex.Message; }
+        PositionOverlay();
     }
 
     private void PositionOverlay()
@@ -249,10 +266,36 @@ internal sealed class PageInspector : Border, IDisposable
         var width = _editLayer.Bounds.Width;
         var height = _editLayer.Bounds.Height;
         if (width <= 0 || height <= 0) return;
-        overlay.Width = Math.Max(1, width - 8);
-        overlay.Height = Math.Min(_central ? 320 : 210, height);
-        Canvas.SetLeft(overlay, 4);
-        Canvas.SetTop(overlay, Math.Clamp(overlay.AnchorY - 24, 0, Math.Max(0, height - overlay.Height)));
+        // Small fields/compact inspectors require a usable editor rather than
+        // clipping the entire logical input. Keep the original paper region
+        // separately from the expanded UI panel.
+        var left = 4d; var top = overlay.AnchorY - 24;
+        var panelWidth = Math.Max(1, width - 8);
+        var panelHeight = Math.Min(_central ? 320 : 210, height);
+        var inputHeight = 88d;
+        var scale = 1d;
+        var fallback = true;
+        if (_overlayRegion is { } region && _bitmap is { } bitmap &&
+            PageImageTransform.Create(_image.Bounds.Width, _image.Bounds.Height, bitmap.PixelSize.Width,
+                bitmap.PixelSize.Height, PreparedPublication.PreviewPixelsPerPoint) is { } transform)
+        {
+            scale = transform.Scale;
+            var rect = transform.ToView(region.Bounds);
+            var x = rect.X + _image.Bounds.X - _editLayer.Bounds.X;
+            var y = rect.Y + _image.Bounds.Y - _editLayer.Bounds.Y;
+            var minWidth = Math.Min(220, width);
+            panelWidth = Math.Clamp(rect.Width + 14, minWidth, width);
+            left = Math.Clamp(x - 7, 0, Math.Max(0, width - panelWidth));
+            top = y;
+            inputHeight = Math.Clamp(rect.Height, 64, _central ? 210 : 112);
+            panelHeight = Math.Min(inputHeight + 110, height);
+            fallback = rect.Width + 14 < minWidth || rect.Height < 64 || rect.Height > inputHeight;
+        }
+        overlay.Width = panelWidth;
+        overlay.Height = panelHeight;
+        Canvas.SetLeft(overlay, Math.Clamp(left, 0, Math.Max(0, width - panelWidth)));
+        Canvas.SetTop(overlay, Math.Clamp(top, 0, Math.Max(0, height - panelHeight)));
+        overlay.SetRegion(_overlayRegion, _overlayFont, scale, inputHeight, fallback);
     }
 
     private void ChangeOverlay(PageEditOverlay overlay)
@@ -306,7 +349,7 @@ internal sealed class PageInspector : Border, IDisposable
 
     private void EndOverlay()
     {
-        _overlay = null;
+        _overlay = null; _overlayRegion = null; _overlayFont = null;
         _editLayer.Children.Clear(); _editLayer.IsHitTestVisible = false;
         _editMode.IsEnabled = !_central;
         _editingChanged(false);

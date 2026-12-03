@@ -136,6 +136,8 @@ internal sealed class SkiaTextBackend : ITextMeasurer, IDisposable
         }
     }
 
+    public string FontFamily(PartKind kind) => _faces[kind].FamilyName;
+
     public string FontDescription =>
         string.Join(" / ", _faces.Select(x => $"{x.Key}: {x.Value.FamilyName}"));
 

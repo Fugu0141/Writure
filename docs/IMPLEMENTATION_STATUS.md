@@ -1,4 +1,4 @@
-# Checkpoint 09f — live paper editing and asynchronous reflow
+# Checkpoint 09g — publication-derived input geometry
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -140,6 +140,10 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 ## Live paper editing and asynchronous reflow (Checkpoint 09f)
 
 09e passed all three matrix jobs including desktop builds and strict audit (run 47142069296). PageEditDraft now tracks the last accepted immutable snapshot; each native TextChanged applies a literal edit against that snapshot, with the usual document history and dirty state. A competing model change rejects further writes. The 800 ms debounce schedules background publication preparation while the existing overlay stays mounted; only the bitmap/resources are swapped, and the current page index is retained or clamped. Native focus and text are not reset by reflow. Accepted text participates in ordinary recovery checkpoints; unaccepted native input and active IME preedit are not guaranteed recoverable. Editing end flushes any deferred event and rebuilds hidden continuous controls before unlocking other commands. Restore original content is a new undoable edit, not global history rewind. On error the overlay retains its text; an explicit discard-pending option ends the overlay without rewriting accepted state. Save, close and view changes still require ending the overlay. This is not exact physical-fragment editing; line geometry/overlay placement and IME behavior require Windows GUI verification. No schema change.
+
+## Publication-derived input geometry (Checkpoint 09g)
+
+09f passed the full three-OS desktop/test matrix, strict dependency audit and Windows ZIP smoke (run 47142722234). DrawLine carries the actual measured input width (including adaptive template widths); PageInputRegion reconstructs the current page's logical field line bounds, source range and style. PageImageTransform is shared by hit testing and overlay placement, with rounded raster dimensions and Uniform letterboxing. The native overlay anchors to the measured input region and uses the publication font family, point size scaled to the displayed page, color and weight. Reflow updates these properties without replacing the TextBox, its text or caret. Small, missing or excessively tall regions use an explicitly labeled usable fallback; the overlay still edits the complete logical field and may cover other page content. Its chrome, minimum dimensions, native wrapping and scroll position differ from the printed layout. No claim of line-exact WYSIWYG or physical-fragment editing. Tests cover page-local source ranges, actual flow and fixed-template width, letterboxing and prepared font integration. No storage change. Real DPI, focus and IME validation remains pending.
 
 ## Storage format 9 (development)
 

@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Writure.Core.Editing;
+using Writure.Core.Layout;
+using Writure.Core.Model;
 
 namespace Writure.Desktop.DocumentEditor;
 
@@ -12,6 +14,10 @@ internal sealed class PageEditOverlay : Border
     private readonly TextBox _input;
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11 };
     private readonly Button _discardPending;
+    private readonly TextBlock _heading;
+    private string? _fontFamily;
+    private double _fontSize;
+    private TextStyle? _style;
     public PageEditDraft Draft { get; }
     public string Text => _input.Text ?? "";
     public double AnchorY { get; }
@@ -22,11 +28,12 @@ internal sealed class PageEditOverlay : Border
         BorderThickness = new Thickness(2); CornerRadius = new CornerRadius(4);
         Padding = new Thickness(6);
         var stack = new StackPanel { Spacing = 4 };
-        stack.Children.Add(new TextBlock
+        _heading = new TextBlock
         {
             Text = "紙面編集（論理入力欄全体）", FontWeight = FontWeight.Bold,
             Foreground = Brushes.Black, TextWrapping = TextWrapping.Wrap, FontSize = 12
-        });
+        };
+        stack.Children.Add(_heading);
         _input = new TextBox
         {
             Text = draft.OriginalText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
@@ -47,6 +54,26 @@ internal sealed class PageEditOverlay : Border
         _status.Foreground = Brushes.DarkRed;
         stack.Children.Add(_status);
         Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
+    }
+
+    public void SetRegion(PageInputRegion? region, string? family, double scale, double inputHeight, bool fallback)
+    {
+        _heading.Text = fallback || region is null
+            ? "紙面編集（論理入力欄全体・補助表示）"
+            : $"紙面編集（論理入力欄全体 / このページ: {region.SourceStart}〜{region.SourceEnd}）";
+        _input.Height = inputHeight;
+        if (region is null || string.IsNullOrWhiteSpace(family)) return;
+        // Do not recreate the TextBox or reassign Text, selection or caret.
+        // Avoid unnecessary font changes on every reflow.
+        var size = Math.Clamp(region.Style.Size * scale, 9, 96);
+        if (_fontFamily != family) { _input.FontFamily = new FontFamily(family); _fontFamily = family; }
+        if (_fontSize != size) { _input.FontSize = size; _fontSize = size; }
+        if (_style != region.Style)
+        {
+            _input.FontWeight = region.Style.Kind == PartKind.Heading ? FontWeight.Bold : FontWeight.Normal;
+            _input.Foreground = new SolidColorBrush(Color.FromUInt32(region.Style.Color));
+            _style = region.Style;
+        }
     }
 
     public void FocusAtSource()

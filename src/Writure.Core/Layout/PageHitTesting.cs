@@ -11,16 +11,12 @@ public static class PageHitTesting
     public static PaperPoint? FromUniformImage(double x, double y, double viewWidth, double viewHeight,
         double pixelWidth, double pixelHeight, double pixelsPerPoint)
     {
-        if (new[] { x, y, viewWidth, viewHeight, pixelWidth, pixelHeight, pixelsPerPoint }.Any(v => !double.IsFinite(v)) ||
-            viewWidth <= 0 || viewHeight <= 0 || pixelWidth <= 0 || pixelHeight <= 0 || pixelsPerPoint <= 0)
+        if (!double.IsFinite(x) || !double.IsFinite(y) ||
+            PageImageTransform.Create(viewWidth, viewHeight, pixelWidth, pixelHeight, pixelsPerPoint) is not { } transform)
             return null;
-        var scale = Math.Min(viewWidth / pixelWidth, viewHeight / pixelHeight);
-        var width = pixelWidth * scale;
-        var height = pixelHeight * scale;
-        var localX = x - (viewWidth - width) / 2;
-        var localY = y - (viewHeight - height) / 2;
-        if (localX < 0 || localY < 0 || localX > width || localY > height) return null;
-        return new(localX / scale / pixelsPerPoint, localY / scale / pixelsPerPoint);
+        var point = transform.ToPaper(x, y);
+        return point.X >= 0 && point.Y >= 0 &&
+            point.X <= pixelWidth / pixelsPerPoint && point.Y <= pixelHeight / pixelsPerPoint ? point : null;
     }
 
     // Hit-test editable line boxes in reverse drawing order. Do not invent a
