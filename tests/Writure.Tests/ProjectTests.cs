@@ -7,8 +7,20 @@ namespace Writure.Tests;
 
 public sealed class ProjectTests : IDisposable
 {
-    private readonly string _temp = Directory.CreateTempSubdirectory("writure-test-").FullName;
+    private readonly string _temp = CreateRealTempDirectory();
     private readonly JsonProjectStore _store = new();
+
+    // macOS commonly exposes /var and /tmp through symbolic links.
+    // The store deliberately rejects link traversal, so use a physical test path.
+    private static string CreateRealTempDirectory()
+    {
+        var path = Directory.CreateTempSubdirectory("writure-test-").FullName;
+        if (OperatingSystem.IsMacOS() &&
+            (path.StartsWith("/var/", StringComparison.Ordinal) ||
+             path.StartsWith("/tmp/", StringComparison.Ordinal)))
+            return "/private" + path;
+        return path;
+    }
 
     [Theory]
     [InlineData("")]
@@ -92,6 +104,16 @@ public sealed class ProjectTests : IDisposable
         Assert.Throws<System.Text.Json.JsonException>(() => new RecentProjects(index).Load());
         project.Save(project.Snapshot with { Text = "ok", Revision = 1 });
         Assert.Equal("ok", project.Snapshot.Text);
+    }
+
+    [Fact]
+    public void MissingManifestFieldsAreRejected()
+    {
+        string entry;
+        using (var project = _store.Create(_temp, "Book"))
+            entry = project.EntryPath;
+        File.WriteAllText(entry, "{}");
+        Assert.Throws<System.Text.Json.JsonException>(() => _store.Open(entry));
     }
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);

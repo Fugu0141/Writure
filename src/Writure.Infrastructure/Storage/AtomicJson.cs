@@ -6,7 +6,8 @@ internal static class AtomicJson
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
-        WriteIndented = true
+        WriteIndented = true,
+        RespectRequiredConstructorParameters = true
     };
 
     public static T Read<T>(string path) =>
