@@ -3,7 +3,7 @@ using Writure.Core.Ports;
 
 namespace Writure.Infrastructure.Storage;
 
-public sealed class JsonProjectStore : IProjectStore
+public sealed partial class JsonProjectStore : IProjectStore, IProjectRescue
 {
     public const string Extension = ".writure";
     private const int FormatVersion = 9;
@@ -13,9 +13,14 @@ public sealed class JsonProjectStore : IProjectStore
         ProjectSnapshot Snapshot);
     private sealed record LegacyDocument(Guid ProjectId, string Name, long Revision, string Text);
 
-    public IProjectLease Create(string parentDirectory, string name)
+    public IProjectLease Create(string parentDirectory, string name) =>
+        CreateFromSnapshot(parentDirectory, ProjectSnapshot.Create(name));
+
+    private IProjectLease CreateFromSnapshot(string parentDirectory, ProjectSnapshot snapshot,
+        Action<string>? prepare = null)
     {
-        var snapshot = ProjectSnapshot.Create(name);
+        snapshot.Validate();
+        var name = snapshot.Name;
         var parent = Path.GetFullPath(parentDirectory);
         AtomicJson.RejectLinks(parent);
         if (!Directory.Exists(parent)) throw new DirectoryNotFoundException(parent);
@@ -28,7 +33,9 @@ public sealed class JsonProjectStore : IProjectStore
         {
             Directory.CreateDirectory(Path.Combine(staging, "assets"));
             Directory.CreateDirectory(Path.Combine(staging, "fonts"));
-            WriteGeneration(Path.Combine(staging, name + Extension), snapshot, overwrite: false);
+            var entry = Path.Combine(staging, name + Extension);
+            prepare?.Invoke(entry);
+            WriteGeneration(entry, snapshot, overwrite: false);
             // A complete project becomes visible only after successful creation.
             Directory.Move(staging, root);
         }

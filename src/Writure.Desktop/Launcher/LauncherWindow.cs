@@ -40,6 +40,9 @@ public sealed class LauncherWindow : Window
         actions.Children.Add(add);
         actions.Children.Add(MakeButton("開く", OpenSelected));
         actions.Children.Add(MakeButton("一覧から解除", RemoveSelected));
+        var rescue = new Button { Content = "救出", IsEnabled = _store is IProjectRescue };
+        rescue.Click += async (_, _) => await RescueAsync();
+        actions.Children.Add(rescue);
         Grid.SetRow(actions, 1); root.Children.Add(actions);
 
         _createPanel.Children.Add(_name);
@@ -137,13 +140,29 @@ public sealed class LauncherWindow : Window
         finally { Refresh(); }
     }
 
-    private void StartEditor(IProjectLease lease)
+    private async Task RescueAsync()
     {
-        string? warning = null;
+        if (_busy || _store is not IProjectRescue rescue) return;
+        _busy = true;
+        try
+        {
+            var source = (_list.SelectedItem as RecentProject)?.EntryPath;
+            var result = await new RescueWindow(rescue, source).ShowDialog<RescueResult?>(this);
+            if (result is null) return;
+            var warning = result.MissingAssets.Count == 0 ? "別プロジェクトとして救出しました。"
+                : $"救出しました。読み込めない画像素材 {result.MissingAssets.Count} 件があります。";
+            StartEditor(result.Lease, warning);
+        }
+        catch (Exception ex) { _status.Text = "救出できません: " + ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private void StartEditor(IProjectLease lease, string? warning = null)
+    {
         try
         {
             try { _recent.Register(lease.Snapshot.Name, lease.EntryPath); }
-            catch (Exception ex) { warning = "一覧の保存に失敗しました。編集は継続できます: " + ex.Message; }
+            catch (Exception ex) { warning = (warning is null ? "" : warning + "\n") + "一覧の保存に失敗しました。編集は継続できます: " + ex.Message; }
             Refresh();
             var editor = new EditorWindow(lease, warning);
             editor.Closed += (_, _) => { Show(); Activate(); };
