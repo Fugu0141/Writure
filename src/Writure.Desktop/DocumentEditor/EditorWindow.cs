@@ -234,6 +234,7 @@ public sealed class EditorWindow : Window
                 var row = new Grid { ColumnDefinitions = new ColumnDefinitions("26,*"), MinHeight = 36 };
                 var handle = new Border
                 {
+                    Focusable = true,
                     Background = Brushes.Gainsboro, CornerRadius = new CornerRadius(3),
                     Margin = new Thickness(0, 3, 4, 3),
                     Child = new TextBlock
@@ -243,7 +244,8 @@ public sealed class EditorWindow : Window
                         VerticalAlignment = VerticalAlignment.Center
                     }
                 };
-                ToolTip.SetTip(handle, "ドラッグして移動");
+                ToolTip.SetTip(handle, "クリックで選択 / Deleteで削除 / ドラッグで移動");
+                handle.GotFocus += (_, _) => Select(id);
                 handle.PointerPressed += (_, e) => BeginDrag(id, row, e);
                 row.Children.Add(handle);
                 Grid.SetColumn(input, 1);
@@ -317,7 +319,15 @@ public sealed class EditorWindow : Window
             Background = Brushes.Transparent, Foreground = Brushes.SteelBlue,
             BorderThickness = new Thickness(0), Flyout = menu
         };
-        ToolTip.SetTip(button, "ここにパーツを挿入");
+        ToolTip.SetTip(button, "ここにパーツを挿入（Ctrl+Enterで本文を追加）");
+        button.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control)
+            {
+                RunCommand(() => RenderParts(_session.InsertAfter(after, PartKind.Body)));
+                e.Handled = true;
+            }
+        };
         return button;
     }
 
@@ -438,8 +448,11 @@ public sealed class EditorWindow : Window
             FlushInputs();
             if (moved && order.HasValue) _session.ReorderFlow(revision, order.Value);
             else if (moved && placement is not null) _session.SetPlacement(revision, id, placement);
-            RenderParts(id);
+            if (moved) RenderParts(id, false);
+            if (_rows.TryGetValue(id, out var selectedRow) && selectedRow.Children[0] is Border selectedHandle)
+                selectedHandle.Focus();
             _discardButton.IsVisible = false;
+            UpdateState();
             _status.Text = moved ? "配置を確定しました。" : "パーツを選択しました。";
         }
         catch (Exception ex)
@@ -783,6 +796,26 @@ public sealed class EditorWindow : Window
         {
             if (e.Key == Key.Escape) { CancelDrag(); e.Handled = true; }
             return;
+        }
+        // Delete only removes an instance when its dedicated selection handle
+        // owns keyboard focus. TextBox Delete remains native in every field.
+        if (_selected is Guid selected && _rows.TryGetValue(selected, out var row))
+        {
+            var handleFocused = row.Children[0] is Border handle && handle.IsFocused;
+            var inputFocused = (_inputs.TryGetValue(selected, out var input) && input.IsFocused) ||
+                _fieldInputs.Any(p => p.Key.PartId == selected && p.Value.IsFocused);
+            if (e.Key == Key.Delete && e.KeyModifiers == KeyModifiers.None && handleFocused)
+            {
+                Delete(); e.Handled = true; return;
+            }
+            if (e.Key == Key.Enter && (handleFocused || inputFocused) &&
+                (e.KeyModifiers == KeyModifiers.Control || e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift)))
+            {
+                RunCommand(() => RenderParts(e.KeyModifiers.HasFlag(KeyModifiers.Shift)
+                    ? _session.InsertBefore(selected, PartKind.Body)
+                    : _session.InsertAfter(selected, PartKind.Body)));
+                e.Handled = true; return;
+            }
         }
         // Only explicit modified shortcuts are intercepted. Ordinary arrows,
         // Enter, Tab and IME navigation remain native text input.

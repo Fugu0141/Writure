@@ -78,6 +78,14 @@ public sealed class DocumentSession
         return part.Id;
     }
 
+    public Guid InsertBefore(Guid before, PartKind kind)
+    {
+        var index = IndexOf(before);
+        var part = DocumentPart.Create(kind);
+        Apply(Snapshot.Parts.Insert(index, part));
+        return part.Id;
+    }
+
     public void ChangeKind(Guid id, PartKind kind)
     {
         var index = IndexOf(id);

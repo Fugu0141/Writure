@@ -1,4 +1,4 @@
-# Checkpoint 08f — dependency inventory and distribution gates
+# Checkpoint 08g — release readiness and editing keyboard paths
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -110,6 +110,10 @@ The Windows PowerShell 7 build script publishes a self-contained untrimmed win-x
 ## Dependency inventory and distribution gates (Checkpoint 08f)
 
 NuGet audit explicitly includes transitive packages. A separate CI dependency-audit job treats audit-source failures and high/critical advisories as errors while leaving internal development builds independent. The Windows packaging script collects the restored win-x64 package inventory from project.assets.json, nuspec declarations and available license/notice files, and includes DISTRIBUTION_REVIEW.md. This inventory is not a complete binary SBOM or approval to redistribute. Native transitive dependencies, runtime notices, actual distribution file matching and font embedding permission require manual review. No Writure license has been selected by the owner, so none is imposed. System fonts are not copied; font persistence and reproducibility remain open. No formal release is made.
+
+## Release readiness and editing keyboard paths (Checkpoint 08g)
+
+RELEASE_READINESS.md maps all 18 acceptance criteria to implementation and missing verification. CI 47137485267 passed all build/test jobs and the Windows package but failed strict audit on Tmds.DBus.Protocol 0.21.2 (GHSA-xrw6-gwf8-vvr9); a direct reference to the patched backport 0.21.3 is added without suppressing warnings. Selection handles are focusable and Delete removes a part only when its own handle has focus. Ctrl+Enter and Ctrl+Shift+Enter insert a body after/before a focused part, and Ctrl+Enter on an insertion button creates a body there. A click without drag focuses the handle rather than rebuilding all input controls. Plain Enter/Tab and text Delete remain native. Tests cover insert-before/after identity, undo and rejection of invalid IDs. Direct gap input, physical fragment editing, font persistence, GUI verification and release authorization remain open.
 
 ## Storage format 9 (development)
 

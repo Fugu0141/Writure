@@ -59,6 +59,25 @@ public sealed class EditingTests
     }
 
     [Fact]
+    public void InsertBeforeAndAfterPreservesExistingIdsAndSupportsUndo()
+    {
+        var session = new DocumentSession(ProjectSnapshot.Create("Book"));
+        var middle = session.Snapshot.Parts[0].Id;
+        var first = session.InsertBefore(middle, PartKind.Body);
+        var last = session.InsertAfter(middle, PartKind.Body);
+        Assert.Equal(new[] { first, middle, last }, session.Snapshot.Parts.Select(p => p.Id));
+        Assert.True(session.Undo());
+        Assert.Equal(new[] { first, middle }, session.Snapshot.Parts.Select(p => p.Id));
+        Assert.True(session.Undo());
+        Assert.Equal(middle, Assert.Single(session.Snapshot.Parts).Id);
+        Assert.True(session.Redo());
+        Assert.Equal(first, session.Snapshot.Parts[0].Id);
+        var before = session.Snapshot;
+        Assert.Throws<ArgumentException>(() => session.InsertBefore(Guid.NewGuid(), PartKind.Body));
+        Assert.Same(before, session.Snapshot);
+    }
+
+    [Fact]
     public void InvalidCommandDoesNotChangeStateOrHistory()
     {
         var session = new DocumentSession(ProjectSnapshot.Create("Book"));
