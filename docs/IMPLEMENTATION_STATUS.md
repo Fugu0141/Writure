@@ -1,4 +1,4 @@
-# Checkpoint 09a — direct insertion and writing navigation
+# Checkpoint 09b — physical page source navigation
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -118,6 +118,10 @@ RELEASE_READINESS.md maps all 18 acceptance criteria to implementation and missi
 ## Direct insertion and writing navigation (Checkpoint 09a)
 
 08g commit afddf86 passed all five CI jobs, including strict dependency audit and Windows ZIP smoke (run 47138268200). Every flow gap has a native editing-only input alongside its existing + menu. Empty gaps do not create document parts or enter publication. First nonempty native TextChanged creates one flowing body with exact text in a single undo entry; subsequent sequential trigger input uses the existing interpreter. Pending gap text is flushed before commands/save/close. WritingNavigation maps logical fields and flow gaps by stable IDs and skips absolute overlays; Tab/Shift+Tab moves between these inputs, and fixed templates navigate their own fields. The existing explicit Ctrl+Enter shortcuts remain. Gap height is unchanged for drag calculations. Native composition behavior, focus and key handling remain to be validated on Windows; direct insertion currently recreates controls after first committed text and does not promise caret/IME continuity. No storage format change.
+
+## Physical page source navigation (Checkpoint 09b)
+
+09a commit 52a3a62 passed all five CI jobs (run 47139312979). DrawLine now carries optional TextSource (editable field ID or standard body, original UTF-16 start). PrintableSource maps CRLF and expanded tabs to original character positions, and adaptive template splitting preserves source information through translations. Fixed labels have no editable source. PagePartIndex provides page-local editable targets; the inspector exposes the first line of each editable field on the selected page and jumps to that native input's actual source caret, without splitting the stored logical part. A snapshot identity and exact text check rejects obsolete targets. While the inspector has a current layout, part handles expose actual publication page membership in tooltips; stale labels are cleared. The inspector remains optional, and the native continuous surface does not yet reproduce physical line geometry or edit rendered page fragments in place. No schema change. Windows focus, scrolling and IME tests remain open.
 
 ## Storage format 9 (development)
 

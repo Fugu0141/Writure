@@ -4,10 +4,13 @@ namespace Writure.Core.Layout;
 
 // Physical pages are transient projections of stable logical parts.
 // Empty, nonprinting inputs deliberately have no page assignment.
+public sealed record PageTextTarget(Guid PartId, Guid? FieldId, int Start, string Preview);
+
 public sealed class PagePartIndex
 {
     private readonly ImmutableArray<ImmutableArray<Guid>> _partsByPage;
     private readonly Dictionary<Guid, ImmutableArray<int>> _pagesByPart;
+    private readonly ImmutableArray<ImmutableArray<PageTextTarget>> _targets;
     public int PageCount => _partsByPage.Length;
 
     public PagePartIndex(ImmutableArray<PageLayout> pages)
@@ -33,6 +36,9 @@ public sealed class PagePartIndex
                 indices.Add(i);
             }
         }
+        _targets = pages.Select(p => p.Lines.Where(l => l.Source is not null)
+            .Select(l => new PageTextTarget(l.PartId, l.Source!.FieldId, l.Source.Start, l.Text))
+            .ToImmutableArray()).ToImmutableArray();
         _partsByPage = forward.ToImmutable();
         _pagesByPart = reverse.ToDictionary(p => p.Key, p => p.Value.ToImmutableArray());
     }
@@ -41,6 +47,8 @@ public sealed class PagePartIndex
 
     public ImmutableArray<int> PagesForPart(Guid id) =>
         _pagesByPart.TryGetValue(id, out var pages) ? pages : [];
+
+    public ImmutableArray<PageTextTarget> TextTargets(int pageIndex) => _targets[pageIndex];
 
     public int PageForSelection(Guid? id, int preferred)
     {

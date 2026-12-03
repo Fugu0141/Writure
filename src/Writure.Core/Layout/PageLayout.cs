@@ -35,7 +35,10 @@ public interface ITextMeasurer
 }
 
 public abstract record DrawCommand;
-public sealed record DrawLine(Guid PartId, string Text, TextStyle Style, double X, double Baseline) : DrawCommand;
+// A null source means a fixed label or a drawing command with no editable text.
+public sealed record TextSource(Guid? FieldId, int Start);
+public sealed record DrawLine(Guid PartId, string Text, TextStyle Style, double X, double Baseline,
+    TextSource? Source = null) : DrawCommand;
 public sealed record DrawImage(Guid PartId, string ImageId, double X, double Y, double Width, double Height) : DrawCommand;
 public sealed record DrawRectangle(Guid PartId, double X, double Y, double Width, double Height, uint Color) : DrawCommand;
 public sealed record PageLayout(PaperSize Paper, ImmutableArray<DrawLine> Lines,
@@ -163,7 +166,8 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                     else
                         foreach (var line in item.Lines)
                         {
-                            var draw = new DrawLine(part.Id, line.Text, item.Style, ex + line.X, ey + line.Baseline);
+                            var draw = new DrawLine(part.Id, line.Text, item.Style, ex + line.X, ey + line.Baseline,
+                                element.IsField ? new TextSource(element.Id, line.SourceStart) : null);
                             lines.Add(draw); commands.Add(draw);
                         }
                 }
@@ -179,9 +183,12 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
             var step = metrics.AboveBaseline + metrics.BelowBaseline + metrics.Leading;
             if (!double.IsFinite(step) || step <= 0) return Fail("文字計測結果が不正です。");
 
-            foreach (var paragraph in PrintableText(part.Text).Split('\n'))
+            var printable = new PrintableSource(part.Text);
+            var paragraphStart = 0;
+            foreach (var paragraph in printable.Text.Split('\n'))
             {
                 var line = new StringBuilder();
+                var lineStart = paragraphStart;
                 var enumerator = StringInfo.GetTextElementEnumerator(paragraph);
                 while (enumerator.MoveNext())
                 {
@@ -191,19 +198,21 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                         return Fail("文字計測結果が不正です。");
                     if (width > availableWidth && line.Length != 0)
                     {
-                        if (!Emit(line.ToString())) return Fail("文字が印刷可能な高さまたはページ数の上限に収まりません。");
+                        if (!Emit(line.ToString(), lineStart)) return Fail("文字が印刷可能な高さまたはページ数の上限に収まりません。");
                         line.Clear();
+                        lineStart = paragraphStart + enumerator.ElementIndex;
                         if (!TryExtent(element, style, out width, out _))
                             return Fail("文字計測結果が不正です。");
                     }
                     if (width > availableWidth) return Fail("紙面幅に収まらない文字があります。");
                     line.Append(element);
                 }
-                if (!Emit(line.ToString())) return Fail("文字が印刷可能な高さまたはページ数の上限に収まりません。");
+                if (!Emit(line.ToString(), lineStart)) return Fail("文字が印刷可能な高さまたはページ数の上限に収まりません。");
+                paragraphStart += paragraph.Length + 1;
             }
             y = fixedPosition is null ? y + 6 : flowY; // Overlay does not advance flow.
 
-            bool Emit(string text)
+            bool Emit(string text, int printableStart)
             {
                 var inkHeight = metrics.AboveBaseline + metrics.BelowBaseline;
                 if (inkHeight > printableHeight + epsilon) return false;
@@ -212,7 +221,8 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                     if (fixedPosition is not null || !NextPage()) return false;
                 }
                 if (!TryExtent(text, style, out _, out var left)) return false;
-                var draw = new DrawLine(part.Id, text, style, startX - left, y + metrics.AboveBaseline);
+                var draw = new DrawLine(part.Id, text, style, startX - left, y + metrics.AboveBaseline,
+                    new TextSource(null, printable.SourceStart(printableStart)));
                 lines.Add(draw); commands.Add(draw);
                 y += step;
                 return true;

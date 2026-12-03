@@ -40,7 +40,8 @@ internal static class TemplatePagination
                     var baseline = e.Y + line.Baseline;
                     items.Add(new(Math.Max(0, baseline - metrics.AboveBaseline),
                         Math.Min(measured.Height, baseline + metrics.BelowBaseline),
-                        new DrawLine(partId, line.Text, item.Style, e.X + line.X, baseline), false));
+                        new DrawLine(partId, line.Text, item.Style, e.X + line.X, baseline,
+                            e.IsField ? new TextSource(e.Id, line.SourceStart) : null), false));
                 }
             }
         }

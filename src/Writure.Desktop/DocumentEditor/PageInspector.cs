@@ -16,6 +16,8 @@ internal sealed class PageInspector : Border, IDisposable
 {
     private readonly IImageAssets _assets;
     private readonly Action<Guid> _jump;
+    private readonly Action<ProjectSnapshot, PageTextTarget> _jumpText;
+    private readonly Action<ProjectSnapshot?, PagePartIndex?> _layoutChanged;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(800) };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _pageLabel = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -34,13 +36,14 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly LayoutRefreshGate _gate = new();
     private long? _renderedVersion;
 
-    public PageInspector(IImageAssets assets, Action<Guid> jump)
+    public PageInspector(IImageAssets assets, Action<Guid> jump,
+        Action<ProjectSnapshot, PageTextTarget> jumpText, Action<ProjectSnapshot?, PagePartIndex?> layoutChanged)
     {
-        _assets = assets; _jump = jump;
+        _assets = assets; _jump = jump; _jumpText = jumpText; _layoutChanged = layoutChanged;
         IsVisible = false; Padding = new Thickness(8);
         BorderThickness = new Thickness(1); BorderBrush = Brushes.Gray;
         var refresh = new Button { Content = "再組版" };
-        refresh.Click += async (_, _) => { _timer.Stop(); _gate.Invalidate(); DisableNavigation(); await RefreshAsync(); };
+        refresh.Click += async (_, _) => { _timer.Stop(); _gate.Invalidate(); _layoutChanged(null, null); DisableNavigation(); await RefreshAsync(); };
         _previous.Click += (_, _) => ShowPage(_page - 1);
         _next.Click += (_, _) => ShowPage(_page + 1);
         var nav = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -80,6 +83,7 @@ internal sealed class PageInspector : Border, IDisposable
         if (changed)
         {
             _gate.Invalidate();
+            _layoutChanged(null, null);
             _status.Text = "再組版待ち（表示中のページは旧版の場合があります）";
             DisableNavigation();
             _timer.Stop(); _timer.Start();
@@ -132,6 +136,7 @@ internal sealed class PageInspector : Border, IDisposable
             _bitmap = candidateBitmap; candidateBitmap = null;
             _image.Source = _bitmap;
             _rendered = snapshot; _renderedVersion = version; _index = result.Index; _page = result.Page;
+            _layoutChanged(snapshot, result.Index);
             UpdateNavigation();
             // Selection may have changed while the immutable snapshot was measured.
             ShowPage(result.Index.PageForSelection(_selected, _page));
@@ -190,6 +195,15 @@ internal sealed class PageInspector : Border, IDisposable
             var button = new Button { Content = (idOnPage == _selected ? "● " : "") + name + ": " + summary };
             button.Click += (_, _) => { if (IsCurrent) _jump(idOnPage); };
             _links.Children.Add(button);
+            foreach (var target in _index.TextTargets(_page).Where(t => t.PartId == idOnPage)
+                .GroupBy(t => t.FieldId).Select(g => g.First()))
+            {
+                var capturedSnapshot = _rendered;
+                var preview = target.Preview.Length > 24 ? target.Preview[..24] + "…" : target.Preview;
+                var edit = new Button { Content = $"このページの入力位置: {preview}", Margin = new Thickness(12, 0, 0, 0) };
+                edit.Click += (_, _) => { if (IsCurrent) _jumpText(capturedSnapshot, target); };
+                _links.Children.Add(edit);
+            }
         }
     }
 
@@ -205,6 +219,7 @@ internal sealed class PageInspector : Border, IDisposable
         _bitmap?.Dispose(); _bitmap = null;
         _publication?.Dispose(); _publication = null;
         _rendered = null; _renderedVersion = null; _index = null;
+        _layoutChanged(null, null);
         _pageLabel.Text = "";
         DisableNavigation();
     }

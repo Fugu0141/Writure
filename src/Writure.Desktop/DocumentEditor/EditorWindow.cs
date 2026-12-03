@@ -23,6 +23,8 @@ public sealed class EditorWindow : Window
     private readonly TemplateImageCache _imageCache;
     private readonly DocumentSession _session;
     private readonly PageInspector _pageInspector;
+    private ProjectSnapshot? _pageLabelSnapshot;
+    private PagePartIndex? _pageLabels;
     private readonly RecoveryController _recovery;
     private readonly TextBlock _recoveryStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly WrapPanel _suggestions = new() { IsVisible = false };
@@ -67,7 +69,7 @@ public sealed class EditorWindow : Window
         _lease = lease;
         _imageCache = new TemplateImageCache(lease.ReadImage);
         _session = new DocumentSession(lease.Snapshot);
-        _pageInspector = new PageInspector(lease, JumpToPart);
+        _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels);
         _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
@@ -288,6 +290,7 @@ public sealed class EditorWindow : Window
         finally { _rendering = false; }
         RefreshPageGuides();
         UpdateState();
+        ApplyPageLabels();
     }
 
     private void ShowFlow(ImmutableArray<Guid> order)
@@ -594,6 +597,49 @@ public sealed class EditorWindow : Window
                 handle.Background = row.Key == id ? Brushes.LightSteelBlue : Brushes.Gainsboro;
         foreach (var pair in _inputs)
             pair.Value.BorderBrush = pair.Key == id ? Brushes.SteelBlue : Brushes.Transparent;
+    }
+
+    private void UpdatePageLabels(ProjectSnapshot? snapshot, PagePartIndex? index)
+    {
+        _pageLabelSnapshot = snapshot; _pageLabels = index;
+        ApplyPageLabels();
+    }
+
+    private void ApplyPageLabels()
+    {
+        foreach (var pair in _rows)
+        {
+            if (pair.Value.Children[0] is not Border handle || handle.Child is not TextBlock label) continue;
+            var pages = ReferenceEquals(_pageLabelSnapshot, _session.Snapshot) && _pageLabels is not null
+                ? _pageLabels.PagesForPart(pair.Key) : [];
+            // Keep the fixed-width handle and native editor geometry unchanged.
+            label.Text = "⋮⋮";
+            ToolTip.SetTip(handle, pages.IsEmpty ? "クリックで選択 / Deleteで削除 / ドラッグで移動" :
+                $"出版ページ: {string.Join(", ", pages.Take(8).Select(p => p + 1))}{(pages.Length > 8 ? "…" : "")} / クリックで選択 / Deleteで削除");
+        }
+    }
+
+    private void JumpToText(ProjectSnapshot snapshot, PageTextTarget target)
+    {
+        if (!ReferenceEquals(snapshot, _session.Snapshot)) return;
+        var part = snapshot.Parts.FirstOrDefault(p => p.Id == target.PartId);
+        if (part is null) return;
+        var input = target.FieldId is Guid field
+            ? _fieldInputs.GetValueOrDefault((part.Id, field)) : _inputs.GetValueOrDefault(part.Id);
+        var text = target.FieldId is Guid fieldId
+            ? part.FieldValues?.FirstOrDefault(f => f.ElementId == fieldId)?.Text : part.Text;
+        if (input is null || text is null || input.Text != text || target.Start < 0 || target.Start > text.Length)
+        {
+            _status.Text = "入力状態が変更されています。再組版してから移動してください。";
+            return;
+        }
+        Select(part.Id);
+        if (!input.Focus()) return;
+        input.SelectionStart = target.Start;
+        input.SelectionEnd = target.Start;
+        input.CaretIndex = target.Start;
+        input.BringIntoView();
+        _status.Text = "選択した出版ページの入力位置へ移動しました。";
     }
 
     private void JumpToPart(Guid id)

@@ -6,7 +6,7 @@ using Writure.Core.Templates;
 
 namespace Writure.Core.Layout;
 
-public sealed record MeasuredTemplateLine(string Text, double X, double Baseline);
+public sealed record MeasuredTemplateLine(string Text, double X, double Baseline, int SourceStart = 0);
 public sealed record MeasuredTemplateElement(TemplateElement Source, double Width, double Height,
     TextStyle Style, ImmutableArray<MeasuredTemplateLine> Lines);
 public sealed record MeasuredTemplate(double Width, double Height, ImmutableArray<MeasuredTemplateElement> Elements);
@@ -37,7 +37,8 @@ public sealed class TemplateSizing(ITextMeasurer measurer)
                 continue;
             }
 
-            var content = SinglePageLayout.PrintableText(text(element));
+            var printable = new PrintableSource(text(element));
+            var content = printable.Text;
             if (content.Length > 100_000) throw new InvalidDataException("入力欄の文字数が上限を超えています。");
             var width = element.Width;
             var height = element.Height;
@@ -49,7 +50,7 @@ public sealed class TemplateSizing(ITextMeasurer measurer)
                 width = Math.Max(width, Math.Min(limit, natural));
             }
 
-            var measured = Measure(content, width, style, availableHeight - element.Y);
+            var measured = Measure(printable, width, style, availableHeight - element.Y);
             if (element.Sizing == TextSizing.ShrinkToFit &&
                 (measured is null || measured.Value.Height > height + Epsilon))
             {
@@ -59,7 +60,7 @@ public sealed class TemplateSizing(ITextMeasurer measurer)
                 {
                     size = Math.Max(element.MinimumFontSize, size - 0.25);
                     style = style with { Size = size };
-                    measured = Measure(content, width, style, availableHeight - element.Y);
+                    measured = Measure(printable, width, style, availableHeight - element.Y);
                     if (measured is not null && measured.Value.Height <= height + Epsilon) break;
                 }
             }
@@ -103,8 +104,9 @@ public sealed class TemplateSizing(ITextMeasurer measurer)
         a.Y < b.Y + bh - Epsilon && b.Y < a.Y + ah - Epsilon;
 
     private (double Height, ImmutableArray<MeasuredTemplateLine> Lines)? Measure(
-        string content, double width, TextStyle style, double maxHeight)
+        PrintableSource printable, double width, TextStyle style, double maxHeight)
     {
+        var content = printable.Text;
         if (content.Length == 0) return (0, []);
         var m = measurer.GetMetrics(style);
         var step = m.AboveBaseline + m.BelowBaseline + m.Leading;
@@ -113,9 +115,11 @@ public sealed class TemplateSizing(ITextMeasurer measurer)
         var lines = ImmutableArray.CreateBuilder<MeasuredTemplateLine>();
         var y = 0d;
         var height = 0d;
+        var paragraphStart = 0;
         foreach (var paragraph in content.Split('\n'))
         {
             var line = new StringBuilder();
+            var lineStart = paragraphStart;
             var enumerator = StringInfo.GetTextElementEnumerator(paragraph);
             while (enumerator.MoveNext())
             {
@@ -123,22 +127,24 @@ public sealed class TemplateSizing(ITextMeasurer measurer)
                 var extent = Extent(line.ToString() + grapheme, style);
                 if (extent.Width > width + Epsilon && line.Length != 0)
                 {
-                    if (!Emit(line.ToString())) return null;
+                    if (!Emit(line.ToString(), lineStart)) return null;
                     line.Clear();
+                    lineStart = paragraphStart + enumerator.ElementIndex;
                     extent = Extent(grapheme, style);
                 }
                 if (extent.Width > width + Epsilon) return null;
                 line.Append(grapheme);
             }
-            if (!Emit(line.ToString())) return null;
+            if (!Emit(line.ToString(), lineStart)) return null;
+            paragraphStart += paragraph.Length + 1;
         }
         return (height, lines.ToImmutable());
 
-        bool Emit(string value)
+        bool Emit(string value, int printableStart)
         {
             height = y + m.AboveBaseline + m.BelowBaseline;
             if (height > maxHeight + Epsilon) return false;
-            lines.Add(new(value, -Extent(value, style).Left, y + m.AboveBaseline));
+            lines.Add(new(value, -Extent(value, style).Left, y + m.AboveBaseline, printable.SourceStart(printableStart)));
             y += step;
             return true;
         }
