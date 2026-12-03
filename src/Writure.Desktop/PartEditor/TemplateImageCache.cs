@@ -24,7 +24,7 @@ internal sealed class TemplateImageCache(Func<string, byte[]> read) : IDisposabl
             _cache.Add(id, bitmap);
             return bitmap;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         { return null; }
     }
     public void Dispose()
