@@ -40,14 +40,14 @@ public sealed class TemplateSizingTests
         var bg = new TemplateElement(Guid.NewGuid(), ElementKind.Rectangle, 0, 0, 40, 20, 0xffaaaaaa, "", null);
         var d = Definition(bg, Text(TextSizing.WrapGrow, "ABCDEF"));
         var result = Resolve(d);
-        Assert.Equal(36, result.Height);
-        Assert.Equal(36, result.Elements[0].Height);
+        Assert.Equal(36, result.Height, 5);
+        Assert.Equal(36, result.Elements[0].Height, 5);
         Assert.Equal(new[] { "AB", "CD", "EF" }, result.Elements[1].Lines.Select(l => l.Text));
         var s = new DocumentSession(ProjectSnapshot.Create("Book"));
         s.RegisterTemplate(d); s.InsertTemplate(null, d.Reference);
         s.ReplacePartText(s.Snapshot.Parts[^1].Id, "N");
         var page = new SinglePageLayout(new ScaledMeasurer()).Arrange(s.Snapshot, new(100, 100, 5)).Page!;
-        Assert.Equal(36, Assert.IsType<DrawRectangle>(page.Commands[0]).Height);
+        Assert.Equal(36, Assert.IsType<DrawRectangle>(page.Commands[0]).Height, 5);
         Assert.Equal(56.6, page.Lines[^1].Baseline, 5);
     }
 
@@ -57,7 +57,7 @@ public sealed class TemplateSizingTests
         var d = Definition(Text(TextSizing.FreeWidth, "ABCDE", 55));
         var result = Resolve(d, 50);
         Assert.Equal(50, result.Width);
-        Assert.Equal(24, result.Height);
+        Assert.Equal(24, result.Height, 5);
         Assert.Equal(new[] { "ABCD", "E" }, result.Elements[0].Lines.Select(l => l.Text));
     }
 

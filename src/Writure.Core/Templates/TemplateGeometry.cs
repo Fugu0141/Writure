@@ -9,10 +9,10 @@ public static class TemplateGeometry
         element.Validate(rootWidth, rootHeight);
         if (!double.IsFinite(dx) || !double.IsFinite(dy))
             throw new ArgumentException("Invalid pointer displacement.");
+        var maxWidth = Math.Min(rootWidth - element.X, element.MaximumWidth ?? double.MaxValue);
         var next = resize
             ? element with {
-                Width = Math.Clamp(element.Width + dx, Math.Min(1, rootWidth - element.X),
-                    Math.Min(rootWidth - element.X, element.MaximumWidth ?? double.MaxValue)),
+                Width = Math.Clamp(element.Width + dx, Math.Min(1, maxWidth), maxWidth),
                 Height = Math.Clamp(element.Height + dy, Math.Min(1, rootHeight - element.Y), rootHeight - element.Y) }
             : element with {
                 X = Math.Clamp(element.X + dx, 0, Math.Max(0, rootWidth - element.Width)),
