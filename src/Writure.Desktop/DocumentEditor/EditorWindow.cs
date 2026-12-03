@@ -75,7 +75,7 @@ public sealed class EditorWindow : Window
         _session = new DocumentSession(lease.Snapshot);
         _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels,
             BeginPageEdit, ApplyPageEdit, FinishPageEdit, active => _surface.IsEnabled = !active, InsertFromPaperAsync,
-            BeginPaperGap, ApplyPaperGap, FinishPaperGap);
+            BeginPaperGap, ApplyPaperGap, ApplyPaperGapField, ConvertPaperGap, FinishPaperGap);
         _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
@@ -689,6 +689,20 @@ public sealed class EditorWindow : Window
     {
         draft.Apply(_session, text);
         if (draft.PartId is Guid id) _selected = id;
+        _discardButton.IsVisible = false;
+        UpdateState();
+    }
+
+    private void ApplyPaperGapField(PaperGapDraft draft, Guid field, string text)
+    {
+        draft.ApplyField(_session, field, text);
+        _discardButton.IsVisible = false;
+        UpdateState();
+    }
+
+    private void ConvertPaperGap(PaperGapDraft draft)
+    {
+        draft.ConvertNamed(_session);
         _discardButton.IsVisible = false;
         UpdateState();
     }

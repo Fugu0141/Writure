@@ -9,6 +9,7 @@ public sealed class PaperGapDraft
     public ProjectSnapshot CurrentSnapshot { get; private set; }
     public Guid? After { get; }
     public Guid? PartId { get; private set; }
+    public DocumentPart? CurrentPart => PartId is Guid id ? CurrentSnapshot.Parts.First(p => p.Id == id) : null;
 
     public PaperGapDraft(ProjectSnapshot snapshot, Guid? after)
     {
@@ -21,12 +22,34 @@ public sealed class PaperGapDraft
     public void Apply(DocumentSession session, string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (!ReferenceEquals(CurrentSnapshot, session.Snapshot))
-            throw new InvalidOperationException("文書が変更されました。入力をコピーして開き直してください。");
+        CheckCurrent(session);
         if (PartId is Guid id)
-            session.ReplacePartText(id, text);
+            session.ReplacePartText(id, text, interpretTrigger: true);
         else if (text.Length != 0)
             PartId = session.InsertPaperPart(CurrentSnapshot, After, PartKind.Body, text);
         CurrentSnapshot = session.Snapshot;
+    }
+
+    public void ApplyField(DocumentSession session, Guid fieldId, string text)
+    {
+        CheckCurrent(session);
+        if (CurrentPart is not { Template: not null } part)
+            throw new InvalidOperationException("自作パーツの入力欄がありません。");
+        session.ReplaceFieldText(part.Id, fieldId, text);
+        CurrentSnapshot = session.Snapshot;
+    }
+
+    public void ConvertNamed(DocumentSession session)
+    {
+        CheckCurrent(session);
+        if (PartId is not Guid id) throw new InvalidOperationException("名前付き入力を入力してください。");
+        session.ConvertNamedInput(id);
+        CurrentSnapshot = session.Snapshot;
+    }
+
+    private void CheckCurrent(DocumentSession session)
+    {
+        if (!ReferenceEquals(CurrentSnapshot, session.Snapshot))
+            throw new InvalidOperationException("文書が変更されました。入力をコピーして開き直してください。");
     }
 }

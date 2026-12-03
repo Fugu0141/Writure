@@ -1,4 +1,4 @@
-# Checkpoint 09k — native direct input at paper flow boundaries
+# Checkpoint 09l — shared trigger conversion in paper gap input
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -160,6 +160,10 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 ## Native direct input at paper flow boundaries (Checkpoint 09k)
 
 09j passed three-OS desktop builds/tests and strict audit (run 47145950104; package was running when inspected). PaginatedLayout records editing-only FlowGap metadata at document start and actual flowing part ends, including the final fragment of a split template. Fixed overlays never create flow gaps. The central paper canvas displays clickable + markers in the left paper margin when space permits; crowded/hidden boundaries still use the existing selector. Clicking a marker opens a stable native TextBox anchored near the boundary. PaperGapDraft inserts a body on first nonempty accepted text and updates that same ID on later events, checking snapshot identity. Empty entry without typing creates nothing; clearing an already inserted body leaves its nonprinting placeholder, undoable. Accepted text uses ordinary history, recovery and debounced reflow. The overlay remains mounted and commands stay locked until editing ends; failed input is retained or explicitly discarded. Direct input is literal, with no automatic trigger conversion in paper mode yet. Placement is an anchored editing panel, not line-exact WYSIWYG, and stays on the opening page during the edit. No schema change. GUI/IME verification pending.
+
+## Shared trigger conversion in paper gap input (Checkpoint 09l)
+
+09k passed the three-OS desktop/test matrix and strict audit (run 47146665577; package was running at inspection). PaperGapDraft now delegates sequential body trigger conversion to DocumentSession.ReplacePartText(... interpretTrigger: true), preserving the same logical part ID. Initial pasted input is literal; unknown prefixes stay literal. The existing explicit NamedInput conversion handles complete pasted/shorthand/multi-field invocations. A heading conversion reuses the native TextBox, resetting its text/style once; a template conversion replaces it with native field inputs, keyed by stable field IDs and focused on the default/first field. Fields use literal edits, not trigger conversion. On ordinary typing and reflow controls remain mounted. Finish flushes the current input/fields, never the old converted prefix. Snapshot conflicts reject further edits. Invalid named syntax preserves the body. Tests cover heading undo, paste, unknown prefixes, custom and reassigned standard rules, named conversion, field isolation and stale snapshots. IME behavior during semantic conversion is not validated; exact WYSIWYG and paper IL remain open. No storage change.
 
 ## Storage format 9 (development)
 
