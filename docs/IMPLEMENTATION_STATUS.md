@@ -1,4 +1,4 @@
-# Checkpoint 09j — insertion from the paper workspace
+# Checkpoint 09k — native direct input at paper flow boundaries
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -156,6 +156,10 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 ## Insertion from the paper workspace (Checkpoint 09j)
 
 09i passed all three desktop/test jobs and strict audit (run 47145272604; Windows package was still running at inspection). PageInsertion offers logical gaps only at the first or last physical page of each flowing part, with document start/end on the respective outer pages. Fixed overlays are not anchors; a middle continuation alone has no gap. The central paper workspace exposes a gap selector and insertion button. A native modal input form selects body, heading or latest template version and accepts all initial field values; cancel leaves the document unchanged. Standard text is literal and nonempty. The snapshot identity and anchor are checked before one atomic insertion/undo; selected part, shared history, assets and reflow are retained. The new part is not split into physical fragments. This is a page-workspace insertion form, not in-place typing in page whitespace; direct gap typing, live trigger conversion and IL drag on physical pages remain open. Existing continuous editor remains available. No schema change; GUI/IME verification pending.
+
+## Native direct input at paper flow boundaries (Checkpoint 09k)
+
+09j passed three-OS desktop builds/tests and strict audit (run 47145950104; package was running when inspected). PaginatedLayout records editing-only FlowGap metadata at document start and actual flowing part ends, including the final fragment of a split template. Fixed overlays never create flow gaps. The central paper canvas displays clickable + markers in the left paper margin when space permits; crowded/hidden boundaries still use the existing selector. Clicking a marker opens a stable native TextBox anchored near the boundary. PaperGapDraft inserts a body on first nonempty accepted text and updates that same ID on later events, checking snapshot identity. Empty entry without typing creates nothing; clearing an already inserted body leaves its nonprinting placeholder, undoable. Accepted text uses ordinary history, recovery and debounced reflow. The overlay remains mounted and commands stay locked until editing ends; failed input is retained or explicitly discarded. Direct input is literal, with no automatic trigger conversion in paper mode yet. Placement is an anchored editing panel, not line-exact WYSIWYG, and stays on the opening page during the edit. No schema change. GUI/IME verification pending.
 
 ## Storage format 9 (development)
 

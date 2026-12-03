@@ -74,7 +74,8 @@ public sealed class EditorWindow : Window
         _imageCache = new TemplateImageCache(lease.ReadImage);
         _session = new DocumentSession(lease.Snapshot);
         _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels,
-            BeginPageEdit, ApplyPageEdit, FinishPageEdit, active => _surface.IsEnabled = !active, InsertFromPaperAsync);
+            BeginPageEdit, ApplyPageEdit, FinishPageEdit, active => _surface.IsEnabled = !active, InsertFromPaperAsync,
+            BeginPaperGap, ApplyPaperGap, FinishPaperGap);
         _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
@@ -674,6 +675,28 @@ public sealed class EditorWindow : Window
             ToolTip.SetTip(handle, pages.IsEmpty ? "クリックで選択 / Deleteで削除 / ドラッグで移動" :
                 $"出版ページ: {string.Join(", ", pages.Take(8).Select(p => p + 1))}{(pages.Length > 8 ? "…" : "")} / クリックで選択 / Deleteで削除");
         }
+    }
+
+    private PaperGapDraft BeginPaperGap(ProjectSnapshot snapshot, Guid? after)
+    {
+        CancelDrag(); FlushInputs();
+        if (!ReferenceEquals(snapshot, _session.Snapshot))
+            throw new InvalidOperationException("文書が変更されました。再組版してください。");
+        return new PaperGapDraft(snapshot, after);
+    }
+
+    private void ApplyPaperGap(PaperGapDraft draft, string text)
+    {
+        draft.Apply(_session, text);
+        if (draft.PartId is Guid id) _selected = id;
+        _discardButton.IsVisible = false;
+        UpdateState();
+    }
+
+    private void FinishPaperGap(PaperGapDraft draft)
+    {
+        RenderParts(draft.PartId ?? _selected, false);
+        _discardButton.IsVisible = false;
     }
 
     private async Task InsertFromPaperAsync(ProjectSnapshot snapshot, PageInsertionTarget gap)

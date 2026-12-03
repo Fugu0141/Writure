@@ -27,6 +27,11 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly Func<ProjectSnapshot, PageInsertionTarget, Task> _insertPart;
     private readonly StackPanel _insertion = new() { Spacing = 3 };
     private bool _inserting;
+    private readonly Func<ProjectSnapshot, Guid?, PaperGapDraft> _beginGap;
+    private readonly Action<PaperGapDraft, string> _applyGap;
+    private readonly Action<PaperGapDraft> _finishGap;
+    private readonly Canvas _gapLayer = new();
+    private PaperGapOverlay? _gapOverlay;
     private readonly Canvas _editLayer = new() { ClipToBounds = true };
     private readonly CheckBox _editMode = new() { Content = "紙面編集（試作）" };
     private readonly CheckBox _wholeField = new() { Content = "入力欄全体を編集", IsVisible = false };
@@ -37,7 +42,7 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly Grid _pageSurface = new();
     private readonly TextBlock _heading = new() { FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _linkHeading = new() { TextWrapping = TextWrapping.Wrap };
-    public bool IsEditing => _overlay is not null;
+    public bool IsEditing => _overlay is not null || _gapOverlay is not null;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(800) };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _pageLabel = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -60,10 +65,13 @@ internal sealed class PageInspector : Border, IDisposable
         Action<ProjectSnapshot, PageTextTarget> jumpText, Action<ProjectSnapshot?, PagePartIndex?> layoutChanged,
         Func<ProjectSnapshot, PageTextTarget, PageInputRegion?, PageEditDraft> beginEdit, Action<PageEditDraft, string> applyEdit,
         Action<PageEditDraft> finishEdit, Action<bool> editingChanged,
-        Func<ProjectSnapshot, PageInsertionTarget, Task> insertPart)
+        Func<ProjectSnapshot, PageInsertionTarget, Task> insertPart,
+        Func<ProjectSnapshot, Guid?, PaperGapDraft> beginGap, Action<PaperGapDraft, string> applyGap,
+        Action<PaperGapDraft> finishGap)
     {
         _assets = assets; _jump = jump; _jumpText = jumpText; _layoutChanged = layoutChanged;
         _beginEdit = beginEdit; _applyEdit = applyEdit; _finishEdit = finishEdit; _editingChanged = editingChanged; _insertPart = insertPart;
+        _beginGap = beginGap; _applyGap = applyGap; _finishGap = finishGap;
         IsVisible = false; Padding = new Thickness(8);
         BorderThickness = new Thickness(1); BorderBrush = Brushes.Gray;
         var refresh = new Button { Content = "再組版" };
@@ -81,9 +89,11 @@ internal sealed class PageInspector : Border, IDisposable
         body.Children.Add(nav); body.Children.Add(_editMode); body.Children.Add(_wholeField); body.Children.Add(_status);
         _editMode.Click += (_, _) => _wholeField.IsVisible = _central || _editMode.IsChecked == true;
         _pageSurface.Children.Add(_image);
+        _pageSurface.Children.Add(_gapLayer);
         _pageSurface.Children.Add(_editLayer);
+        _gapLayer.SizeChanged += (_, _) => UpdateGapMarkers();
         _editLayer.IsHitTestVisible = false;
-        _editLayer.SizeChanged += (_, _) => PositionOverlay();
+        _editLayer.SizeChanged += (_, _) => { PositionOverlay(); PositionGap(); };
         body.Children.Add(_insertion);
         body.Children.Add(_pageSurface);
         _linkHeading.Text = "このページのパーツ（クリックで編集へ）";
@@ -129,8 +139,13 @@ internal sealed class PageInspector : Border, IDisposable
         var changed = _pending?.Revision != snapshot.Revision;
         var selectionChanged = _selected != selected;
         _pending = snapshot; _selected = selected;
-        if (IsEditing && changed && !ReferenceEquals(_overlay!.Draft.CurrentSnapshot, snapshot))
-            _overlay.Report("別の操作で文書が変更されました。未反映入力をコピーしてから終了してください。");
+        if (changed)
+        {
+            if (_overlay is { } edit && !ReferenceEquals(edit.Draft.CurrentSnapshot, snapshot))
+                edit.Report("別の操作で文書が変更されました。未反映入力をコピーしてから終了してください。");
+            if (_gapOverlay is { } gap && !ReferenceEquals(gap.Draft.CurrentSnapshot, snapshot))
+                gap.Report("別の操作で文書が変更されました。未反映入力をコピーしてから終了してください。");
+        }
         if (changed)
         {
             _gate.Invalidate();
@@ -197,7 +212,7 @@ internal sealed class PageInspector : Border, IDisposable
             {
                 _pageLabel.Text = $"{_page + 1} / {result.Index.PageCount}";
                 _status.Text = $"紙面更新済み / revision {snapshot.Revision}";
-                UpdateOverlayRegion();
+                UpdateOverlayRegion(); PositionGap();
             }
             else
             {
@@ -425,7 +440,7 @@ internal sealed class PageInspector : Border, IDisposable
 
     private void EndOverlay()
     {
-        _overlay = null; _overlayRegion = null; _overlayFont = null;
+        _overlay = null; _gapOverlay = null; _overlayRegion = null; _overlayFont = null;
         _editLayer.Children.Clear(); _editLayer.IsHitTestVisible = false;
         _editMode.IsEnabled = !_central; _wholeField.IsEnabled = true;
         _editingChanged(false);
@@ -459,7 +474,7 @@ internal sealed class PageInspector : Border, IDisposable
         var selectedPages = _selected is Guid id ? _index.PagesForPart(id) : [];
         _status.Text = selectedPages.IsEmpty ? $"全 {_index.PageCount} ページ / revision {_rendered.Revision}"
             : $"選択パーツ: {selectedPages[0] + 1}〜{selectedPages[^1] + 1} ページ / revision {_rendered.Revision}";
-        UpdateInsertion();
+        UpdateInsertion(); UpdateGapMarkers();
         _links.Children.Clear();
         var parts = _rendered.Parts.ToDictionary(p => p.Id);
         foreach (var idOnPage in _index.PartsOnPage(_page))
@@ -495,6 +510,108 @@ internal sealed class PageInspector : Border, IDisposable
         }
     }
 
+    private void UpdateGapMarkers()
+    {
+        _gapLayer.Children.Clear();
+        if (!_central || IsEditing || !IsCurrent || _rendered is not { } snapshot ||
+            _publication is null || _bitmap is null) return;
+        var page = _publication.Pages[_page];
+        if (page.FlowGaps.IsDefaultOrEmpty ||
+            PageImageTransform.Create(_image.Bounds.Width, _image.Bounds.Height, _bitmap.PixelSize.Width,
+                _bitmap.PixelSize.Height, PreparedPublication.PreviewPixelsPerPoint) is not { } transform) return;
+        var x = transform.OffsetX + _image.Bounds.X - _gapLayer.Bounds.X;
+        var margin = page.Paper.Margin * transform.Scale;
+        // Keep controls inside the left paper margin, not over printed words.
+        if (margin < 24) return;
+        var lastY = double.NegativeInfinity;
+        foreach (var gap in page.FlowGaps.OrderBy(g => g.Y))
+        {
+            var y = transform.ToView(new PaperRect(0, gap.Y, 0, 0)).Y + _image.Bounds.Y - _gapLayer.Bounds.Y;
+            var top = Math.Clamp(y - 10, 0, Math.Max(0, _gapLayer.Bounds.Height - 22));
+            if (top - lastY < 23) continue; // crowded boundaries remain in the selector
+            var marker = new Button
+            {
+                Content = "＋", Width = 24, Height = 22, Padding = new Thickness(0),
+                HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+            };
+            ToolTip.SetTip(marker, "この論理境界に本文を直接入力");
+            marker.Click += (_, _) =>
+            {
+                if (!IsEditing && IsCurrent && ReferenceEquals(snapshot, _rendered) && !_inserting)
+                    BeginGap(snapshot, gap);
+            };
+            Canvas.SetLeft(marker, Math.Max(0, x + margin - 24));
+            Canvas.SetTop(marker, top);
+            _gapLayer.Children.Add(marker);
+            lastY = top;
+        }
+    }
+
+    private void BeginGap(ProjectSnapshot snapshot, FlowGap gap)
+    {
+        try
+        {
+            var draft = _beginGap(snapshot, gap.After);
+            var overlay = new PaperGapOverlay(draft, gap.Y, ChangeGap, FinishGap, DiscardGap);
+            _timer.Stop(); _gate.Invalidate();
+            _gapOverlay = overlay;
+            _editLayer.Children.Add(overlay); _editLayer.IsHitTestVisible = true;
+            _editMode.IsEnabled = false; _wholeField.IsEnabled = false;
+            DisableNavigation(); _editingChanged(true);
+            PositionGap();
+            _status.Text = "空欄では文書を変更しません。入力すると本文を作成します。";
+            Dispatcher.UIThread.Post(() => { if (_gapOverlay == overlay) overlay.FocusInput(); });
+        }
+        catch (Exception ex) { _status.Text = "挿入カーソルを開けません: " + ex.Message; }
+    }
+
+    private void PositionGap()
+    {
+        if (_gapOverlay is not { } overlay || _editLayer.Bounds.Width <= 0 || _editLayer.Bounds.Height <= 0) return;
+        var width = _editLayer.Bounds.Width;
+        var height = _editLayer.Bounds.Height;
+        var top = height / 2; var left = 4d; var panelWidth = Math.Max(1, width - 8);
+        if (_bitmap is { } bitmap && _publication is not null &&
+            PageImageTransform.Create(_image.Bounds.Width, _image.Bounds.Height, bitmap.PixelSize.Width,
+                bitmap.PixelSize.Height, PreparedPublication.PreviewPixelsPerPoint) is { } transform)
+        {
+            var paper = _publication.Pages[_page].Paper;
+            var rect = transform.ToView(new PaperRect(paper.Margin, overlay.PaperY, paper.Width - 2 * paper.Margin, 0));
+            top = rect.Y + _image.Bounds.Y - _editLayer.Bounds.Y;
+            left = rect.X + _image.Bounds.X - _editLayer.Bounds.X;
+            panelWidth = Math.Clamp(rect.Width, Math.Min(220, width), width);
+        }
+        overlay.Width = panelWidth; overlay.Height = Math.Min(220, height);
+        Canvas.SetLeft(overlay, Math.Clamp(left, 0, Math.Max(0, width - panelWidth)));
+        Canvas.SetTop(overlay, Math.Clamp(top, 0, Math.Max(0, height - overlay.Height)));
+    }
+
+    private void ChangeGap(PaperGapOverlay overlay)
+    {
+        if (_gapOverlay != overlay) return;
+        try { _applyGap(overlay.Draft, overlay.Text); overlay.Accepted(); }
+        catch (Exception ex) { overlay.Report(ex.Message); }
+    }
+
+    private void FinishGap(PaperGapOverlay overlay)
+    {
+        if (_gapOverlay != overlay) return;
+        try
+        {
+            _applyGap(overlay.Draft, overlay.Text);
+            _finishGap(overlay.Draft);
+            EndOverlay();
+        }
+        catch (Exception ex) { overlay.Report(ex.Message); }
+    }
+
+    private void DiscardGap(PaperGapOverlay overlay)
+    {
+        if (_gapOverlay != overlay) return;
+        try { _finishGap(overlay.Draft); EndOverlay(); }
+        catch (Exception ex) { overlay.Report(ex.Message); }
+    }
+
     private void UpdateInsertion()
     {
         _insertion.Children.Clear();
@@ -524,7 +641,7 @@ internal sealed class PageInspector : Border, IDisposable
     private void DisableNavigation()
     {
         _previous.IsEnabled = false; _next.IsEnabled = false;
-        _links.Children.Clear(); _insertion.Children.Clear();
+        _links.Children.Clear(); _insertion.Children.Clear(); _gapLayer.Children.Clear();
     }
 
     private void ReleasePublication()
@@ -542,7 +659,7 @@ internal sealed class PageInspector : Border, IDisposable
     {
         if (_disposed) return;
         _disposed = true; _timer.Stop(); _gate.Invalidate();
-        _overlay = null; _editLayer.Children.Clear();
+        _overlay = null; _gapOverlay = null; _editLayer.Children.Clear();
         ReleasePublication(); _pending = null;
     }
 }
