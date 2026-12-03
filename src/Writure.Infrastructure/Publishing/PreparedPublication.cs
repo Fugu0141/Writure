@@ -1,6 +1,7 @@
 using SkiaSharp;
 using Writure.Core.Layout;
 using Writure.Core.Model;
+using Writure.Core.Ports;
 using Writure.Infrastructure.Graphics;
 using Writure.Infrastructure.Storage;
 
@@ -21,10 +22,10 @@ public sealed class PreparedPublication : IDisposable
         Page = page; Revision = snapshot.Revision; ProjectId = snapshot.ProjectId; _backend = backend;
     }
 
-    public static PreparedPublication Create(ProjectSnapshot snapshot)
+    public static PreparedPublication Create(ProjectSnapshot snapshot, IImageAssets? assets = null)
     {
         snapshot.Validate();
-        var backend = new SkiaTextBackend(snapshot);
+        var backend = new SkiaTextBackend(snapshot, assets);
         try
         {
             var result = new SinglePageLayout(backend).Arrange(snapshot, PaperSize.A4);

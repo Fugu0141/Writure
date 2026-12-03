@@ -19,6 +19,7 @@ namespace Writure.Desktop.DocumentEditor;
 public sealed class EditorWindow : Window
 {
     private readonly IProjectLease _lease;
+    private readonly TemplateImageCache _imageCache;
     private readonly DocumentSession _session;
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private const double DipPerPoint = 96.0 / 72;
@@ -49,6 +50,7 @@ public sealed class EditorWindow : Window
     public EditorWindow(IProjectLease lease, string? warning)
     {
         _lease = lease;
+        _imageCache = new TemplateImageCache(lease.ReadImage);
         _session = new DocumentSession(lease.Snapshot);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
@@ -124,7 +126,7 @@ public sealed class EditorWindow : Window
                 _status.Text = "未保存の変更があります。保存するか、変更を破棄して閉じてください。";
             }
         };
-        Closed += (_, _) => _lease.Dispose();
+        Closed += (_, _) => { _imageCache.Dispose(); _lease.Dispose(); };
         _status.Text = warning ?? "紙面を直接編集できます。空の本文に # と半角スペースで見出しに変換。";
         RenderParts(null, false);
     }
@@ -154,7 +156,7 @@ public sealed class EditorWindow : Window
                 {
                     var definition = _session.Snapshot.GetTemplate(reference);
                     input = TemplateCanvas.Create(definition, e => definition.ResolveText(e, part),
-                        e => CreateFieldInput(part, definition, e));
+                        e => CreateFieldInput(part, definition, e), _imageCache.Get);
                     ToolTip.SetTip(input, definition.Name);
                     input.PointerPressed += (_, _) => Select(id);
                 }
@@ -465,12 +467,19 @@ public sealed class EditorWindow : Window
         try
         {
             CancelDrag(); FlushInputs();
-            var result = await new PartEditorWindow().ShowDialog<TemplateDefinition?>(this);
+            var result = await new PartEditorWindow().ShowDialog<PartEditorResult?>(this);
             if (result is not null)
             {
-                _session.RegisterTemplate(result);
+                var definition = result.Definition;
+                // Validate the entire proposed document before creating immutable assets.
+                var probe = new DocumentSession(_session.Snapshot);
+                probe.RegisterTemplate(definition);
+                foreach (var pair in result.Images)
+                    if (_lease.StoreImage(pair.Value) != pair.Key)
+                        throw new InvalidDataException("画像素材の識別子が一致しません。");
+                _session.RegisterTemplate(definition);
                 RenderParts(_selected, false);
-                _status.Text = $"パーツ {result.Name} を登録しました。＋メニューから挿入できます。";
+                _status.Text = $"パーツ {definition.Name} を登録しました。＋メニューから挿入できます。";
             }
         }
         catch (Exception ex) { _status.Text = "パーツを登録できません: " + ex.Message; }
@@ -572,7 +581,7 @@ public sealed class EditorWindow : Window
         {
             FlushInputs();
             UpdateState();
-            using var publication = PreparedPublication.Create(_session.Snapshot);
+            using var publication = PreparedPublication.Create(_session.Snapshot, _lease);
             var preview = new PublicationWindow(publication, _session.IsDirty);
             await preview.ShowDialog(this);
         }

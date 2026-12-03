@@ -1,9 +1,10 @@
 using System.Collections.Immutable;
 using Writure.Core.Model;
+using Writure.Core.Ports;
 
 namespace Writure.Core.Templates;
 
-public enum ElementKind { Text, Rectangle }
+public enum ElementKind { Text, Rectangle, Image }
 
 public sealed record TemplateReference(Guid Id, int Version);
 public sealed record FieldValue(Guid ElementId, string Text);
@@ -11,7 +12,7 @@ public sealed record FieldValue(Guid ElementId, string Text);
 // All dimensions are in points, relative to the root. Array order is z-order.
 public sealed record TemplateElement(Guid Id, ElementKind Kind, double X, double Y,
     double Width, double Height, uint Color, string Text, string? FieldName,
-    double FontSize = 12, bool Bold = false)
+    double FontSize = 12, bool Bold = false, string? ImageId = null)
 {
     public bool IsField => Kind == ElementKind.Text && FieldName is not null;
 
@@ -26,8 +27,10 @@ public sealed record TemplateElement(Guid Id, ElementKind Kind, double X, double
             throw new InvalidDataException("要素の寸法・色・文字サイズが不正、またはルート領域外です。");
         if (FieldName is not null && (Kind != ElementKind.Text || !ValidName(FieldName)))
             throw new InvalidDataException("入力欄名が不正です。");
-        if (Kind == ElementKind.Rectangle && Text.Length != 0)
-            throw new InvalidDataException("矩形に文字は設定できません。");
+        if (Kind != ElementKind.Text && Text.Length != 0)
+            throw new InvalidDataException("文字以外の要素に文字は設定できません。");
+        if (Kind == ElementKind.Image ? !ImageAssetId.IsValid(ImageId) : ImageId is not null)
+            throw new InvalidDataException("画像素材の参照が不正です。");
     }
 
     internal static bool ValidName(string? name) => !string.IsNullOrWhiteSpace(name) &&

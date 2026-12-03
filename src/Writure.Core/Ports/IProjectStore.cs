@@ -9,7 +9,7 @@ public interface IProjectStore
 }
 
 // One exclusive writer lease for the lifetime of an editor.
-public interface IProjectLease : IDisposable
+public interface IProjectLease : IDisposable, IImageAssets
 {
     string EntryPath { get; }
     ProjectSnapshot Snapshot { get; }

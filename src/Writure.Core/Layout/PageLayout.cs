@@ -36,6 +36,7 @@ public interface ITextMeasurer
 
 public abstract record DrawCommand;
 public sealed record DrawLine(Guid PartId, string Text, TextStyle Style, double X, double Baseline) : DrawCommand;
+public sealed record DrawImage(Guid PartId, string ImageId, double X, double Y, double Width, double Height) : DrawCommand;
 public sealed record DrawRectangle(Guid PartId, double X, double Y, double Width, double Height, uint Color) : DrawCommand;
 public sealed record PageLayout(PaperSize Paper, ImmutableArray<DrawLine> Lines,
     ImmutableArray<DrawCommand> Commands = default);
@@ -82,6 +83,11 @@ public sealed class SinglePageLayout(ITextMeasurer measurer)
                 {
                     var ex = startX + element.X;
                     var ey = y + element.Y;
+                    if (element.Kind == ElementKind.Image)
+                    {
+                        commands.Add(new DrawImage(part.Id, element.ImageId!, ex, ey, element.Width, element.Height));
+                        continue;
+                    }
                     if (element.Kind == ElementKind.Rectangle)
                     {
                         commands.Add(new DrawRectangle(part.Id, ex, ey, element.Width, element.Height, element.Color));

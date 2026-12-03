@@ -6,7 +6,7 @@ namespace Writure.Infrastructure.Storage;
 public sealed class JsonProjectStore : IProjectStore
 {
     public const string Extension = ".writure";
-    private const int FormatVersion = 4;
+    private const int FormatVersion = 5;
 
     private sealed record Manifest(int FormatVersion, Guid ProjectId, string Generation);
     private sealed record LegacyDocument(Guid ProjectId, string Name, long Revision, string Text);
@@ -66,7 +66,7 @@ public sealed class JsonProjectStore : IProjectStore
     {
         AtomicJson.RejectLinks(path);
         var manifest = AtomicJson.Read<Manifest>(path);
-        if (manifest.FormatVersion is not (1 or 2 or 3 or FormatVersion) || manifest.ProjectId == Guid.Empty ||
+        if (manifest.FormatVersion is not (1 or 2 or 3 or 4 or FormatVersion) || manifest.ProjectId == Guid.Empty ||
             !Guid.TryParseExact(manifest.Generation, "N", out var generation) ||
             generation == Guid.Empty)
             throw new InvalidDataException("未対応の形式または破損したプロジェクトです。");
@@ -114,9 +114,22 @@ public sealed class JsonProjectStore : IProjectStore
         FileStream fileLock) : IProjectLease
     {
         private bool _disposed;
+        private readonly ProjectImageAssets _assets = new(entryPath);
         private Manifest _manifest = manifest;
         public string EntryPath { get; } = entryPath;
         public ProjectSnapshot Snapshot { get; private set; } = snapshot;
+
+        public byte[] ReadImage(string id)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _assets.ReadImage(id);
+        }
+
+        public string StoreImage(byte[] png)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _assets.StoreImage(png);
+        }
 
         public void Save(ProjectSnapshot next)
         {
@@ -129,6 +142,13 @@ public sealed class JsonProjectStore : IProjectStore
             if (ReadManifest(EntryPath) != _manifest)
                 throw new IOException("プロジェクトが外部から変更されました。");
             if (next.ContentEquals(Snapshot) && _manifest.FormatVersion == FormatVersion) return;
+            // Missing existing assets must not block saving unrelated text edits.
+            // Newly referenced images must already be safely stored.
+            var previousAssets = Snapshot.Definitions.SelectMany(d => d.Elements)
+                .Select(e => e.ImageId).OfType<string>().ToHashSet();
+            foreach (var id in next.Definitions.SelectMany(d => d.Elements)
+                         .Select(e => e.ImageId).OfType<string>().Distinct())
+                if (!previousAssets.Contains(id)) _assets.ReadImage(id);
             _manifest = WriteGeneration(EntryPath, next, overwrite: true);
             Snapshot = next;
         }

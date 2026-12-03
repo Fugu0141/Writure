@@ -2,6 +2,7 @@ using System.Text;
 using SkiaSharp;
 using Writure.Core.Layout;
 using Writure.Core.Model;
+using Writure.Core.Ports;
 using Writure.Core.Templates;
 
 namespace Writure.Infrastructure.Graphics;
@@ -11,11 +12,28 @@ namespace Writure.Infrastructure.Graphics;
 internal sealed class SkiaTextBackend : ITextMeasurer, IDisposable
 {
     private readonly Dictionary<PartKind, SKTypeface> _faces = new();
+    private readonly Dictionary<string, SKBitmap> _images = new();
 
-    public SkiaTextBackend(ProjectSnapshot snapshot)
+    public SkiaTextBackend(ProjectSnapshot snapshot, IImageAssets? assets = null)
     {
         try
         {
+            foreach (var id in snapshot.Parts.Where(p => p.Template is not null)
+                .SelectMany(p => snapshot.GetTemplate(p.Template!).Elements)
+                .Select(e => e.ImageId).OfType<string>().Distinct())
+            {
+                if (assets is null) throw new InvalidOperationException("画像素材の読み込み先がありません。");
+                if (_images.Count >= 32) throw new InvalidOperationException("現在の出版処理では異なる画像素材は32点までです。");
+                var bytes = assets.ReadImage(id);
+                if (ImageAssetId.FromBytes(bytes) != id) throw new InvalidDataException("画像素材が破損しています。");
+                var bitmap = ImageCodec.DecodePng(bytes);
+                if (_images.Values.Sum(b => (long)b.Width * b.Height) + (long)bitmap.Width * bitmap.Height > 32_000_000)
+                {
+                    bitmap.Dispose();
+                    throw new InvalidOperationException("出版用画像の合計ピクセル数が上限を超えています。");
+                }
+                _images.Add(id, bitmap);
+            }
             foreach (var kind in Enum.GetValues<PartKind>())
             {
                 var content = new List<string>();
@@ -94,7 +112,17 @@ internal sealed class SkiaTextBackend : ITextMeasurer, IDisposable
         IEnumerable<DrawCommand> commands = page.Commands.IsDefault ? page.Lines.Cast<DrawCommand>() : page.Commands;
         foreach (var command in commands)
         {
-            if (command is DrawRectangle rectangle)
+            if (command is DrawImage image)
+            {
+                var bitmap = _images[image.ImageId];
+                var scale = Math.Min(image.Width / bitmap.Width, image.Height / bitmap.Height);
+                var width = bitmap.Width * scale; var height = bitmap.Height * scale;
+                var x = image.X + (image.Width - width) / 2;
+                var y = image.Y + (image.Height - height) / 2;
+                using var paint = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.Medium };
+                canvas.DrawBitmap(bitmap, new SKRect((float)x, (float)y, (float)(x + width), (float)(y + height)), paint);
+            }
+            else if (command is DrawRectangle rectangle)
             {
                 using var fill = new SKPaint { Color = new SKColor(rectangle.Color), IsAntialias = true };
                 canvas.DrawRect((float)rectangle.X, (float)rectangle.Y, (float)rectangle.Width, (float)rectangle.Height, fill);
@@ -114,5 +142,7 @@ internal sealed class SkiaTextBackend : ITextMeasurer, IDisposable
     {
         foreach (var face in _faces.Values) face.Dispose();
         _faces.Clear();
+        foreach (var bitmap in _images.Values) bitmap.Dispose();
+        _images.Clear();
     }
 }

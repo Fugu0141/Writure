@@ -3,21 +3,40 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Platform.Storage;
+using Writure.Core.Ports;
+using Writure.Infrastructure.Graphics;
 using Avalonia.Media;
 using Writure.Core.Templates;
 
 namespace Writure.Desktop.PartEditor;
+
+internal sealed record PartEditorResult(TemplateDefinition Definition, IReadOnlyDictionary<string, byte[]> Images);
 
 // A draft is local to this window. No project mutation occurs until validation and confirmation.
 internal sealed class PartEditorWindow : Window
 {
     private readonly Guid _id = Guid.NewGuid();
     private readonly List<TemplateElement> _elements = [];
+    private readonly Dictionary<string, byte[]> _images = new();
+    private readonly TemplateImageCache _imageCache;
+    private bool _loading;
+    private bool _picking;
+    private Canvas? _canvas;
+    private IPointer? _dragPointer;
+    private TemplateElement? _dragStartElement;
+    private TemplateElement? _dragCandidate;
+    private Point _dragStartPoint;
+    private bool _resizing;
+    private Border? _outline;
+    private Border? _resizeHandle;
+    private readonly Slider _fontSlider = new() { Minimum = 6, Maximum = 72, Value = 12, TickFrequency = 1, IsSnapToTickEnabled = true };
     private readonly TextBox _name = new() { Text = "Note" };
     private readonly TextBox _width = new() { Text = "240" };
     private readonly TextBox _height = new() { Text = "100" };
     private readonly ListBox _list = new() { Height = 120 };
-    private readonly ComboBox _kind = new() { ItemsSource = new[] { "文字", "矩形" }, SelectedIndex = 0 };
+    private readonly ComboBox _kind = new() { ItemsSource = new[] { "文字", "矩形", "画像（追加ボタン専用）" }, SelectedIndex = 0 };
     private readonly TextBox _x = new() { Text = "8" };
     private readonly TextBox _y = new() { Text = "8" };
     private readonly TextBox _w = new() { Text = "224" };
@@ -33,6 +52,8 @@ internal sealed class PartEditorWindow : Window
 
     public PartEditorWindow()
     {
+        _imageCache = new TemplateImageCache(id => _images[id]);
+        Closed += (_, _) => _imageCache.Dispose();
         Title = "パーツ制作 — Writure"; Width = 1000; Height = 760; MinWidth = 650;
         var form = new StackPanel { Spacing = 6, Margin = new Thickness(12) };
         AddField(form, "パーツ名（空白なし）", _name);
@@ -44,6 +65,9 @@ internal sealed class PartEditorWindow : Window
         var add = new WrapPanel();
         Button(add, "文字を追加", () => AddElement(ElementKind.Text));
         Button(add, "矩形を追加", () => AddElement(ElementKind.Rectangle));
+        var addImage = new Button { Content = "画像を追加" };
+        addImage.Click += async (_, _) => await AddImageAsync();
+        add.Children.Add(addImage);
         Button(add, "削除", Delete);
         Button(add, "前へ", () => Move(-1));
         Button(add, "後へ", () => Move(1));
@@ -55,15 +79,32 @@ internal sealed class PartEditorWindow : Window
         AddField(form, "固定文字 / 入力欄の初期値", _text);
         AddField(form, "入力欄名", _field);
         AddField(form, "文字サイズ (pt)", _size);
+        form.Children.Add(_fontSlider);
         form.Children.Add(_bold);
+        foreach (var box in new[] { _name, _width, _height, _x, _y, _w, _h, _color, _text, _field, _size })
+            box.TextChanged += (_, _) => LiveUpdate();
+        _bold.Click += (_, _) => LiveUpdate();
+        _kind.SelectionChanged += (_, _) => LiveUpdate();
+        _fontSlider.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != Slider.ValueProperty || _loading) return;
+            _size.Text = N(_fontSlider.Value);
+        };
         Button(form, "要素の変更を適用", () => Try(() => { ApplyElement(); Refresh(); }));
-        Button(form, "ルート設定・プレビュー更新", () => Try(Refresh));
+        Button(form, "ルート設定・プレビュー更新", () => Try(() => { ApplyElement(); Refresh(); }));
         var right = new StackPanel { Margin = new Thickness(12), Spacing = 8 };
-        right.Children.Add(new TextBlock { Text = "プレビュー（1 pt = 1.333 DIP）", FontWeight = FontWeight.Bold });
+        right.Children.Add(new TextBlock { Text = "プレビュー（青枠をドラッグして移動、右下でリサイズ）", FontWeight = FontWeight.Bold });
         right.Children.Add(_preview);
         right.Children.Add(_status);
         var buttons = new WrapPanel();
-        Button(buttons, "登録", () => Try(() => { ApplyElement(); var result = Build(); result.Validate(); Close(result); }));
+        Button(buttons, "登録", () => Try(() =>
+        {
+            if (_picking || _dragPointer is not null) return;
+            ApplyElement(); var result = Build(); result.Validate();
+            var used = result.Elements.Select(e => e.ImageId).OfType<string>().Distinct()
+                .ToDictionary(id => id, id => _images[id]);
+            Close(new PartEditorResult(result, used));
+        }));
         Button(buttons, "キャンセル", () => Close(null));
         right.Children.Add(buttons);
         var root = new Grid { ColumnDefinitions = new ColumnDefinitions("360,*") };
@@ -72,6 +113,12 @@ internal sealed class PartEditorWindow : Window
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
         Grid.SetColumn(previewScroll, 1); root.Children.Add(previewScroll);
         Content = root;
+        Closing += (_, e) => { if (_picking) e.Cancel = true; };
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && _dragPointer is not null)
+            { CancelGeometryDrag(); e.Handled = true; }
+        };
         AddElement(ElementKind.Text);
     }
 
@@ -119,12 +166,16 @@ internal sealed class PartEditorWindow : Window
     {
         var index = _list.SelectedIndex;
         if (index < 0 || index >= _elements.Count) return;
-        var kind = _kind.SelectedIndex == 1 ? ElementKind.Rectangle : ElementKind.Text;
+        var previous = _elements[index];
+        if (previous.Kind != ElementKind.Image && _kind.SelectedIndex == 2)
+            throw new InvalidOperationException("画像は「画像を追加」から選択してください。");
+        var kind = previous.Kind == ElementKind.Image ? ElementKind.Image :
+            _kind.SelectedIndex == 1 ? ElementKind.Rectangle : ElementKind.Text;
         var field = string.IsNullOrEmpty(_field.Text) ? null : _field.Text;
         var candidate = new TemplateElement(_elements[index].Id, kind, Number(_x), Number(_y),
             Number(_w), Number(_h), ParseColor(_color.Text ?? ""), kind == ElementKind.Text ? _text.Text ?? "" : "",
             kind == ElementKind.Text ? field : null, kind == ElementKind.Text ? Number(_size) : 12,
-            kind == ElementKind.Text && _bold.IsChecked == true);
+            kind == ElementKind.Text && _bold.IsChecked == true, previous.ImageId);
         candidate.Validate(Number(_width), Number(_height));
         _elements[index] = candidate;
     }
@@ -132,7 +183,7 @@ internal sealed class PartEditorWindow : Window
     private void RefreshList(int selection)
     {
         _list.ItemsSource = _elements.Select((e, i) =>
-            $"{i + 1}. {(e.Kind == ElementKind.Rectangle ? "矩形" : e.FieldName ?? "固定文字")}").ToArray();
+            $"{i + 1}. {(e.Kind == ElementKind.Rectangle ? "矩形" : e.Kind == ElementKind.Image ? "画像" : e.FieldName ?? "固定文字")}").ToArray();
         _list.SelectedIndex = selection;
         LoadSelected();
     }
@@ -141,17 +192,177 @@ internal sealed class PartEditorWindow : Window
     {
         var i = _list.SelectedIndex;
         if (i < 0 || i >= _elements.Count) return;
-        var e = _elements[i]; _kind.SelectedIndex = e.Kind == ElementKind.Rectangle ? 1 : 0;
-        _x.Text = N(e.X); _y.Text = N(e.Y); _w.Text = N(e.Width); _h.Text = N(e.Height);
-        _color.Text = $"#{e.Color & 0xffffff:X6}"; _text.Text = e.Text; _field.Text = e.FieldName ?? "";
-        _size.Text = N(e.FontSize); _bold.IsChecked = e.Bold;
+        var e = _elements[i];
+        _loading = true;
+        try
+        {
+            _kind.SelectedIndex = (int)e.Kind;
+            _kind.IsEnabled = e.Kind != ElementKind.Image;
+            _x.Text = N(e.X); _y.Text = N(e.Y); _w.Text = N(e.Width); _h.Text = N(e.Height);
+            _color.Text = $"#{e.Color & 0xffffff:X6}"; _text.Text = e.Text; _field.Text = e.FieldName ?? "";
+            _size.Text = N(e.FontSize); _fontSlider.Value = e.FontSize; _bold.IsChecked = e.Bold;
+        }
+        finally { _loading = false; }
+        DrawPreview();
     }
 
     private void Refresh()
     {
         var definition = Build(); definition.Validate();
-        _preview.Child = TemplateCanvas.Create(definition, e => e.Text);
         RefreshList(_list.SelectedIndex);
+        DrawPreview();
+    }
+
+    private async Task AddImageAsync()
+    {
+        if (_picking) return;
+        _picking = true;
+        try
+        {
+            ApplyElement();
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "画像を選択", AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("PNG / JPEG") { Patterns = ["*.png", "*.jpg", "*.jpeg"] }]
+            });
+            if (files.Count == 0) return;
+            var path = files[0].TryGetLocalPath() ?? throw new IOException("ローカル画像を選択してください。");
+            var png = ImageCodec.ReadSource(path);
+            var id = ImageAssetId.FromBytes(png);
+            if (!_images.ContainsKey(id) && (_images.Count >= 32 ||
+                _images.Values.Sum(b => (long)b.Length) + png.Length > 64 * 1024 * 1024))
+                throw new InvalidOperationException("下書きの画像素材の上限を超えています。");
+            using var bitmap = ImageCodec.DecodePng(png);
+            var w = Number(_width); var h = Number(_height);
+            var scale = Math.Min(Math.Min(w, 180) / bitmap.Width, Math.Min(h, 120) / bitmap.Height);
+            var element = new TemplateElement(Guid.NewGuid(), ElementKind.Image, 0, 0,
+                bitmap.Width * scale, bitmap.Height * scale, 0xff000000, "", null, ImageId: id);
+            element.Validate(w, h);
+            _images.TryAdd(id, png);
+            _elements.Add(element); RefreshList(_elements.Count - 1); Refresh();
+            _status.Text = "画像を追加しました。パーツ登録時にプロジェクトへ取り込みます。";
+        }
+        catch (Exception ex) { _status.Text = "画像を追加できません: " + ex.Message; }
+        finally { _picking = false; }
+    }
+
+    private void LiveUpdate()
+    {
+        if (_loading || _dragPointer is not null || _elements.Count == 0) return;
+        try
+        {
+            ApplyElement();
+            var definition = Build();
+            definition.Validate();
+            _loading = true;
+            try { if (double.TryParse(_size.Text, CultureInfo.InvariantCulture, out var value) &&
+                double.IsFinite(value) && value >= 6 && value <= 72) _fontSlider.Value = value; }
+            finally { _loading = false; }
+            DrawPreview();
+            _status.Text = "";
+        }
+        catch (Exception ex) { _status.Text = "設定を確認してください: " + ex.Message; }
+    }
+
+    private void DrawPreview()
+    {
+        if (_dragPointer is not null || _elements.Count == 0) return;
+        TemplateDefinition definition;
+        try { definition = Build(); definition.Validate(); }
+        catch (Exception ex) { _status.Text = "設定を確認してください: " + ex.Message; return; }
+        var canvas = TemplateCanvas.Create(definition, e => e.Text, image: _imageCache.Get);
+        _canvas = canvas;
+        _preview.Child = canvas;
+        var index = _list.SelectedIndex;
+        if (index < 0 || index >= _elements.Count) return;
+        _outline = new Border
+        {
+            BorderThickness = new Thickness(1), BorderBrush = Brushes.SteelBlue,
+            Background = new SolidColorBrush(Color.FromArgb(20, 70, 130, 180))
+        };
+        _resizeHandle = new Border { Width = 12, Height = 12, Background = Brushes.SteelBlue };
+        canvas.Children.Add(_outline);
+        canvas.Children.Add(_resizeHandle);
+        _outline.PointerPressed += (_, e) => StartGeometryDrag(e, false);
+        _resizeHandle.PointerPressed += (_, e) => StartGeometryDrag(e, true);
+        canvas.PointerMoved += MoveGeometryDrag;
+        canvas.PointerReleased += EndGeometryDrag;
+        canvas.PointerCaptureLost += (_, _) =>
+        {
+            if (_dragPointer is not null) CancelGeometryDrag();
+        };
+        PositionOutline(_elements[index]);
+    }
+
+    private void PositionOutline(TemplateElement element)
+    {
+        if (_outline is null || _resizeHandle is null) return;
+        var s = TemplateCanvas.Scale;
+        _outline.Width = element.Width * s; _outline.Height = element.Height * s;
+        Canvas.SetLeft(_outline, element.X * s); Canvas.SetTop(_outline, element.Y * s);
+        Canvas.SetLeft(_resizeHandle, Math.Max(0, (element.X + element.Width) * s - 12));
+        Canvas.SetTop(_resizeHandle, Math.Max(0, (element.Y + element.Height) * s - 12));
+    }
+
+    private void StartGeometryDrag(PointerPressedEventArgs e, bool resize)
+    {
+        if (_dragPointer is not null || _canvas is null || _list.SelectedIndex < 0 ||
+            !e.GetCurrentPoint(_canvas).Properties.IsLeftButtonPressed) return;
+        try
+        {
+            ApplyElement();
+            var definition = Build(); definition.Validate();
+            _dragStartElement = _elements[_list.SelectedIndex];
+            _dragCandidate = _dragStartElement;
+            _dragStartPoint = e.GetPosition(_canvas); _resizing = resize;
+            _dragPointer = e.Pointer; e.Pointer.Capture(_canvas); e.Handled = true;
+        }
+        catch (Exception ex) { _status.Text = "移動を開始できません: " + ex.Message; }
+    }
+
+    private void MoveGeometryDrag(object? sender, PointerEventArgs e)
+    {
+        if (_dragPointer != e.Pointer || _canvas is null || _dragStartElement is null) return;
+        try
+        {
+            var point = e.GetPosition(_canvas);
+            _dragCandidate = TemplateGeometry.Adjust(_dragStartElement, Number(_width), Number(_height),
+                (point.X - _dragStartPoint.X) / TemplateCanvas.Scale,
+                (point.Y - _dragStartPoint.Y) / TemplateCanvas.Scale, _resizing);
+            PositionOutline(_dragCandidate);
+        }
+        catch (Exception ex) { CancelGeometryDrag(); _status.Text = ex.Message; }
+        e.Handled = true;
+    }
+
+    private void EndGeometryDrag(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_dragPointer != e.Pointer) return;
+        MoveGeometryDrag(sender, e);
+        if (_dragPointer is null) return;
+        var candidate = _dragCandidate;
+        var index = _list.SelectedIndex;
+        ReleaseGeometryDrag();
+        if (candidate is not null && index >= 0 && index < _elements.Count &&
+            _elements[index].Id == candidate.Id)
+        {
+            _elements[index] = candidate;
+            LoadSelected();
+        }
+        e.Handled = true;
+    }
+
+    private void ReleaseGeometryDrag()
+    {
+        var pointer = _dragPointer;
+        _dragPointer = null; _dragStartElement = null; _dragCandidate = null;
+        if (pointer?.Captured == _canvas) pointer.Capture(null);
+    }
+
+    private void CancelGeometryDrag()
+    {
+        ReleaseGeometryDrag();
+        DrawPreview();
     }
 
     private void Delete() => Try(() =>
@@ -159,7 +370,7 @@ internal sealed class PartEditorWindow : Window
         var i = _list.SelectedIndex;
         if (i < 0) return;
         _elements.RemoveAt(i); RefreshList(Math.Min(i, _elements.Count - 1));
-        if (_elements.Count == 0) _preview.Child = null; else Refresh();
+        if (_elements.Count == 0) { _preview.Child = null; _canvas = null; } else Refresh();
     });
 
     private void Move(int delta) => Try(() =>
