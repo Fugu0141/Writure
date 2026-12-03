@@ -37,6 +37,41 @@ public sealed class PageEditDraftTests
     }
 
     [Fact]
+    public void SequentialNativeChangesAreRecoverableAndRestoreIsAnUndoableEdit()
+    {
+        var session = new DocumentSession(ProjectSnapshot.Create("Book"));
+        var id = session.Snapshot.Parts[0].Id;
+        var draft = new PageEditDraft(session.Snapshot, new(id, null, 0, ""));
+        draft.Apply(session, "日");
+        var first = session.Snapshot;
+        draft.Apply(session, "日本");
+        Assert.Same(session.Snapshot, draft.CurrentSnapshot);
+        Assert.True(session.IsDirty);
+        Assert.Equal(first.Revision + 1, session.Snapshot.Revision);
+        draft.Apply(session, "日本");
+        Assert.Equal(first.Revision + 1, session.Snapshot.Revision);
+        draft.RestoreOriginal(session);
+        Assert.False(session.IsDirty);
+        Assert.True(session.Undo());
+        Assert.Equal("日本", session.Snapshot.Parts[0].Text);
+        Assert.Throws<InvalidOperationException>(() => draft.Apply(session, "stale"));
+    }
+
+    [Fact]
+    public void OutsideEditRejectsBothLiveApplyAndRestore()
+    {
+        var session = new DocumentSession(ProjectSnapshot.Create("Book"));
+        var id = session.Snapshot.Parts[0].Id;
+        var draft = new PageEditDraft(session.Snapshot, new(id, null, 0, ""));
+        draft.Apply(session, "a");
+        session.InsertAfter(id, PartKind.Body);
+        var changed = session.Snapshot;
+        Assert.Throws<InvalidOperationException>(() => draft.Apply(session, "b"));
+        Assert.Throws<InvalidOperationException>(() => draft.RestoreOriginal(session));
+        Assert.Same(changed, session.Snapshot);
+    }
+
+    [Fact]
     public void UnchangedDraftDoesNotAddHistoryAndInvalidOffsetIsRejected()
     {
         var session = new DocumentSession(ProjectSnapshot.Create("Book"));

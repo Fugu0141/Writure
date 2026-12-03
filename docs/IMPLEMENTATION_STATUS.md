@@ -1,4 +1,4 @@
-# Checkpoint 09e — central physical-page workspace
+# Checkpoint 09f — live paper editing and asynchronous reflow
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -136,6 +136,10 @@ RELEASE_READINESS.md maps all 18 acceptance criteria to implementation and missi
 09d CI run 47141503917 passed the Core tests (121 on Windows) and strict audit, but the Windows desktop build failed CS0246 for a missing Writure.Core.Editing import in PageInspector; fixed here. All three matrix jobs now build the desktop project as well as testing Core/Infrastructure.
 
 The new 組版紙面で執筆（試作） toggle uses the existing PageInspector as a full-width central physical-page workspace, not a second document or publication. In central mode the page is larger, click-to-edit is automatic, and page-local field links open the same native overlay. A frozen draft prevents workspace switches, save/close, and navigation until explicitly applied or canceled. The normal continuous editor is kept in the same window and shares the session, selection, history, storage and assets. Clicking a part's 連続編集 link or a command requiring native input focus returns to continuous mode. The two view modes do not alter stored data. The overlay commits an entire logical input, not an editable physical fragment; IL dragging, direct gap entry, empty/nonprinting inputs and template construction still require the continuous editor. No auto recovery for uncommitted overlay text. Manual GUI tests and exact WYSIWYG integration remain release blockers. See PAGE_WORKSPACE_VALIDATION.md.
+
+## Live paper editing and asynchronous reflow (Checkpoint 09f)
+
+09e passed all three matrix jobs including desktop builds and strict audit (run 47142069296). PageEditDraft now tracks the last accepted immutable snapshot; each native TextChanged applies a literal edit against that snapshot, with the usual document history and dirty state. A competing model change rejects further writes. The 800 ms debounce schedules background publication preparation while the existing overlay stays mounted; only the bitmap/resources are swapped, and the current page index is retained or clamped. Native focus and text are not reset by reflow. Accepted text participates in ordinary recovery checkpoints; unaccepted native input and active IME preedit are not guaranteed recoverable. Editing end flushes any deferred event and rebuilds hidden continuous controls before unlocking other commands. Restore original content is a new undoable edit, not global history rewind. On error the overlay retains its text; an explicit discard-pending option ends the overlay without rewriting accepted state. Save, close and view changes still require ending the overlay. This is not exact physical-fragment editing; line geometry/overlay placement and IME behavior require Windows GUI verification. No schema change.
 
 ## Storage format 9 (development)
 

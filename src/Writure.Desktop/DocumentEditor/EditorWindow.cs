@@ -74,7 +74,7 @@ public sealed class EditorWindow : Window
         _imageCache = new TemplateImageCache(lease.ReadImage);
         _session = new DocumentSession(lease.Snapshot);
         _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels,
-            BeginPageEdit, ApplyPageEdit, active => _surface.IsEnabled = !active);
+            BeginPageEdit, ApplyPageEdit, FinishPageEdit, active => _surface.IsEnabled = !active);
         _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
@@ -182,7 +182,7 @@ public sealed class EditorWindow : Window
             if (_pageInspector.IsEditing)
             {
                 e.Cancel = true; _discard = false;
-                _status.Text = "紙面編集を反映または取り消してから閉じてください。"; return;
+                _status.Text = "紙面編集を終了してから閉じてください。"; return;
             }
             CancelDrag();
             if (!_discard)
@@ -209,7 +209,7 @@ public sealed class EditorWindow : Window
         {
             _paperToggle.IsChecked = _centralPage;
             _pageToggle.IsChecked = _pageInspector.IsVisible && !_centralPage;
-            _status.Text = "紙面編集を反映または取り消してください。";
+            _status.Text = "紙面編集を終了するか、開始時の内容に戻してください。";
             return;
         }
         try
@@ -227,7 +227,7 @@ public sealed class EditorWindow : Window
 
     private void SetWorkspace(bool central, bool inspectorOpen)
     {
-        if (_pageInspector.IsEditing) throw new InvalidOperationException("紙面編集を反映または取り消してください。");
+        if (_pageInspector.IsEditing) throw new InvalidOperationException("紙面編集を終了するか、開始時の内容に戻してください。");
         _centralPage = central;
         _paperToggle.IsChecked = central;
         _pageToggle.IsChecked = !central && inspectorOpen;
@@ -689,9 +689,17 @@ public sealed class EditorWindow : Window
     private void ApplyPageEdit(PageEditDraft draft, string text)
     {
         draft.Apply(_session, text);
-        // Model commit is complete even if rebuilding a native control fails.
-        try { RenderParts(draft.Target.PartId, false); _discardButton.IsVisible = false; }
-        catch (Exception ex) { _status.Text = "反映済みですが編集表示を更新できません: " + ex.Message; }
+        // Hidden continuous controls are intentionally left alone until finish.
+        // FlushInputs rejects every competing command while an overlay exists.
+        _discardButton.IsVisible = false;
+        UpdateState();
+    }
+
+    private void FinishPageEdit(PageEditDraft draft)
+    {
+        // If rebuilding fails, keep the overlay and command lock active.
+        RenderParts(draft.Target.PartId, false);
+        _discardButton.IsVisible = false;
     }
 
     private void JumpToText(ProjectSnapshot snapshot, PageTextTarget target)
@@ -916,7 +924,7 @@ public sealed class EditorWindow : Window
 
     private void FlushInputs()
     {
-        if (_pageInspector.IsEditing) throw new InvalidOperationException("紙面編集を反映または取り消してください。");
+        if (_pageInspector.IsEditing) throw new InvalidOperationException("紙面編集を終了するか、開始時の内容に戻してください。");
         FlushNativeInputs();
         // TextChanged can be deferred by the framework. Do not lose text if a
         // command/save/close arrives before the first gap event is delivered.

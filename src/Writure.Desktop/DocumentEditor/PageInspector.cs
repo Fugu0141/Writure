@@ -22,6 +22,7 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly Action<ProjectSnapshot?, PagePartIndex?> _layoutChanged;
     private readonly Func<ProjectSnapshot, PageTextTarget, PageEditDraft> _beginEdit;
     private readonly Action<PageEditDraft, string> _applyEdit;
+    private readonly Action<PageEditDraft> _finishEdit;
     private readonly Action<bool> _editingChanged;
     private readonly Canvas _editLayer = new() { ClipToBounds = true };
     private readonly CheckBox _editMode = new() { Content = "紙面編集（試作）" };
@@ -52,10 +53,10 @@ internal sealed class PageInspector : Border, IDisposable
     public PageInspector(IImageAssets assets, Action<Guid> jump,
         Action<ProjectSnapshot, PageTextTarget> jumpText, Action<ProjectSnapshot?, PagePartIndex?> layoutChanged,
         Func<ProjectSnapshot, PageTextTarget, PageEditDraft> beginEdit, Action<PageEditDraft, string> applyEdit,
-        Action<bool> editingChanged)
+        Action<PageEditDraft> finishEdit, Action<bool> editingChanged)
     {
         _assets = assets; _jump = jump; _jumpText = jumpText; _layoutChanged = layoutChanged;
-        _beginEdit = beginEdit; _applyEdit = applyEdit; _editingChanged = editingChanged;
+        _beginEdit = beginEdit; _applyEdit = applyEdit; _finishEdit = finishEdit; _editingChanged = editingChanged;
         IsVisible = false; Padding = new Thickness(8);
         BorderThickness = new Thickness(1); BorderBrush = Brushes.Gray;
         var refresh = new Button { Content = "再組版" };
@@ -118,11 +119,8 @@ internal sealed class PageInspector : Border, IDisposable
         var changed = _pending?.Revision != snapshot.Revision;
         var selectionChanged = _selected != selected;
         _pending = snapshot; _selected = selected;
-        if (IsEditing)
-        {
-            if (changed) { _gate.Invalidate(); _layoutChanged(null, null); _overlay?.Report("文書が変更されました。反映できません。下書きをコピーしてから取り消してください。"); }
-            return;
-        }
+        if (IsEditing && changed && !ReferenceEquals(_overlay!.Draft.CurrentSnapshot, snapshot))
+            _overlay.Report("別の操作で文書が変更されました。未反映入力をコピーしてから終了してください。");
         if (changed)
         {
             _gate.Invalidate();
@@ -131,7 +129,7 @@ internal sealed class PageInspector : Border, IDisposable
             DisableNavigation();
             _timer.Stop(); _timer.Start();
         }
-        else if (selectionChanged && IsCurrent && _index is not null)
+        else if (!IsEditing && selectionChanged && IsCurrent && _index is not null)
             ShowPage(_index.PageForSelection(_selected, _page));
     }
 
@@ -148,9 +146,9 @@ internal sealed class PageInspector : Border, IDisposable
 
     private async Task RefreshAsync()
     {
-        if (_disposed || !IsVisible || IsEditing || _pending is not { } snapshot) return;
+        if (_disposed || !IsVisible || _pending is not { } snapshot) return;
         if (_gate.Request() is not long version) return;
-        var selected = _selected;
+        var selected = IsEditing ? null : _selected;
         var preferred = _page;
         PreparedPublication? candidate = null;
         Bitmap? candidateBitmap = null;
@@ -174,15 +172,27 @@ internal sealed class PageInspector : Border, IDisposable
             candidate = result.Publication;
             if (_disposed || !IsVisible || !_gate.IsLatest(version)) return;
             using (var source = new MemoryStream(result.Png)) candidateBitmap = new Bitmap(source);
-            ReleasePublication();
+            // Keep the existing visual tree and native overlay attached.
+            // Swap only the completed bitmap/resources; never clear the image
+            // while composition is taking place.
+            var oldPublication = _publication;
+            var oldBitmap = _bitmap;
             _publication = candidate; candidate = null;
             _bitmap = candidateBitmap; candidateBitmap = null;
             _image.Source = _bitmap;
+            oldBitmap?.Dispose(); oldPublication?.Dispose();
             _rendered = snapshot; _renderedVersion = version; _index = result.Index; _page = result.Page;
             _layoutChanged(snapshot, result.Index);
-            UpdateNavigation();
-            // Selection may have changed while the immutable snapshot was measured.
-            ShowPage(result.Index.PageForSelection(_selected, _page));
+            if (IsEditing)
+            {
+                _pageLabel.Text = $"{_page + 1} / {result.Index.PageCount}";
+                _status.Text = $"紙面更新済み / revision {snapshot.Revision}";
+            }
+            else
+            {
+                UpdateNavigation();
+                ShowPage(result.Index.PageForSelection(_selected, _page));
+            }
         }
         catch (Exception ex)
         {
@@ -220,7 +230,7 @@ internal sealed class PageInspector : Border, IDisposable
     private void BeginOverlay(ProjectSnapshot snapshot, PageTextTarget target, double y)
     {
         var draft = _beginEdit(snapshot, target);
-        var overlay = new PageEditOverlay(draft, y, ApplyOverlay, EndOverlay);
+        var overlay = new PageEditOverlay(draft, y, ChangeOverlay, FinishOverlay, RestoreOverlay, DiscardPendingOverlay);
         _timer.Stop();
         _gate.Invalidate(); // A late result must not replace the frozen page.
         _overlay = overlay;
@@ -228,7 +238,7 @@ internal sealed class PageInspector : Border, IDisposable
         _editMode.IsEnabled = false;
         DisableNavigation();
         _editingChanged(true);
-        _status.Text = "紙面編集：反映または取り消すまで紙面を固定します。";
+        _status.Text = "紙面編集：入力を逐次反映し、紙面を更新します。";
         PositionOverlay();
         Dispatcher.UIThread.Post(() => { if (_overlay == overlay) overlay.FocusAtSource(); });
     }
@@ -245,12 +255,50 @@ internal sealed class PageInspector : Border, IDisposable
         Canvas.SetTop(overlay, Math.Clamp(overlay.AnchorY - 24, 0, Math.Max(0, height - overlay.Height)));
     }
 
-    private void ApplyOverlay(PageEditOverlay overlay)
+    private void ChangeOverlay(PageEditOverlay overlay)
     {
         if (_overlay != overlay) return;
         try
         {
             _applyEdit(overlay.Draft, overlay.Text);
+            overlay.Accepted();
+        }
+        catch (Exception ex) { overlay.Report(ex.Message); }
+    }
+
+    private void FinishOverlay(PageEditOverlay overlay)
+    {
+        if (_overlay != overlay) return;
+        try
+        {
+            // Flush any deferred TextChanged before ending.
+            _applyEdit(overlay.Draft, overlay.Text);
+            _finishEdit(overlay.Draft);
+            EndOverlay();
+        }
+        catch (Exception ex) { overlay.Report(ex.Message); }
+    }
+
+    private void RestoreOverlay(PageEditOverlay overlay)
+    {
+        if (_overlay != overlay) return;
+        try
+        {
+            _applyEdit(overlay.Draft, overlay.Draft.OriginalText);
+            _finishEdit(overlay.Draft);
+            EndOverlay();
+        }
+        catch (Exception ex) { overlay.Report(ex.Message); }
+    }
+
+    private void DiscardPendingOverlay(PageEditOverlay overlay)
+    {
+        if (_overlay != overlay) return;
+        try
+        {
+            // Explicitly discard only text not yet accepted by the session.
+            // Never roll back unrelated or already accepted model changes.
+            _finishEdit(overlay.Draft);
             EndOverlay();
         }
         catch (Exception ex) { overlay.Report(ex.Message); }

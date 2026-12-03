@@ -6,16 +6,16 @@ using Writure.Core.Editing;
 
 namespace Writure.Desktop.DocumentEditor;
 
-// Editing-only layer over a frozen physical page. It owns a native TextBox,
-// but not document state or the publication. Explicit apply/cancel is required.
+// Native input stays mounted while the physical page beneath it is refreshed.
 internal sealed class PageEditOverlay : Border
 {
     private readonly TextBox _input;
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11 };
+    private readonly Button _discardPending;
     public PageEditDraft Draft { get; }
     public string Text => _input.Text ?? "";
     public double AnchorY { get; }
-    public PageEditOverlay(PageEditDraft draft, double anchorY, Action<PageEditOverlay> apply, Action cancel)
+    public PageEditOverlay(PageEditDraft draft, double anchorY, Action<PageEditOverlay> changed, Action<PageEditOverlay> finish, Action<PageEditOverlay> restore, Action<PageEditOverlay> discardPending)
     {
         Draft = draft; AnchorY = anchorY;
         Background = Brushes.White; BorderBrush = Brushes.SteelBlue;
@@ -35,11 +35,15 @@ internal sealed class PageEditOverlay : Border
         };
         stack.Children.Add(_input);
         var actions = new WrapPanel();
-        var ok = new Button { Content = "反映" };
-        var discard = new Button { Content = "取り消す" };
-        ok.Click += (_, _) => apply(this);
-        discard.Click += (_, _) => cancel();
-        actions.Children.Add(ok); actions.Children.Add(discard); stack.Children.Add(actions);
+        var ok = new Button { Content = "編集終了" };
+        var discard = new Button { Content = "開始時の内容に戻す" };
+        var drop = new Button { Content = "未反映入力を破棄して終了", IsVisible = false };
+        _input.TextChanged += (_, _) => changed(this);
+        ok.Click += (_, _) => finish(this);
+        discard.Click += (_, _) => restore(this);
+        drop.Click += (_, _) => discardPending(this);
+        actions.Children.Add(ok); actions.Children.Add(discard); actions.Children.Add(drop); stack.Children.Add(actions);
+        _discardPending = drop;
         _status.Foreground = Brushes.DarkRed;
         stack.Children.Add(_status);
         Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
@@ -53,5 +57,6 @@ internal sealed class PageEditOverlay : Border
         _input.CaretIndex = Draft.Target.Start;
     }
 
-    public void Report(string error) => _status.Text = error;
+    public void Report(string error) { _status.Text = error; _discardPending.IsVisible = true; }
+    public void Accepted() { _status.Text = "文書に反映済み（保存は別途必要）"; _discardPending.IsVisible = false; }
 }
