@@ -1,4 +1,4 @@
-# Checkpoint 09g — publication-derived input geometry
+# Checkpoint 09h — page-local source range editing
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -144,6 +144,10 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 ## Publication-derived input geometry (Checkpoint 09g)
 
 09f passed the full three-OS desktop/test matrix, strict dependency audit and Windows ZIP smoke (run 47142722234). DrawLine carries the actual measured input width (including adaptive template widths); PageInputRegion reconstructs the current page's logical field line bounds, source range and style. PageImageTransform is shared by hit testing and overlay placement, with rounded raster dimensions and Uniform letterboxing. The native overlay anchors to the measured input region and uses the publication font family, point size scaled to the displayed page, color and weight. Reflow updates these properties without replacing the TextBox, its text or caret. Small, missing or excessively tall regions use an explicitly labeled usable fallback; the overlay still edits the complete logical field and may cover other page content. Its chrome, minimum dimensions, native wrapping and scroll position differ from the printed layout. No claim of line-exact WYSIWYG or physical-fragment editing. Tests cover page-local source ranges, actual flow and fixed-template width, letterboxing and prepared font integration. No storage change. Real DPI, focus and IME validation remains pending.
+
+## Page-local source range editing (Checkpoint 09h)
+
+09g passed the three-OS desktop/test matrix and strict audit (run 47143648495). Paper editing now defaults to the source range of the selected field on the current page, with an explicit whole-field option. PageEditDraft freezes the original range, prefix and suffix; each accepted native input change replaces only that range, retaining all surrounding source verbatim. The native caret is relative to the range. The range grows/shrinks with the replacement and is not silently rebound on reflow; the overlay reports when the current physical page's range no longer matches. Restore-original and document undo preserve the same semantics. Unsafe ranges (empty, out of bounds, tab expansion boundary, split grapheme/CRLF) fall back to whole-field editing. This is conservative at tab boundaries, not a visual slice of tab expansion. Existing model conflict checks and recovery remain in place. Moving to another page still requires ending the current edit, and exact native wrapping, seamless cross-page caret navigation, page-gap input and IL remain open. Tests cover range replacement, deletion, restoration, CRLF, tabs, grapheme boundaries and template isolation. No storage change.
 
 ## Storage format 9 (development)
 

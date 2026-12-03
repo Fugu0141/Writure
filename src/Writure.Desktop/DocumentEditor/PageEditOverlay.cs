@@ -36,7 +36,7 @@ internal sealed class PageEditOverlay : Border
         stack.Children.Add(_heading);
         _input = new TextBox
         {
-            Text = draft.OriginalText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            Text = draft.OriginalEditableText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             Height = 88, MinHeight = 0, Foreground = Brushes.Black, Background = Brushes.White,
             IsUndoEnabled = true
         };
@@ -58,9 +58,14 @@ internal sealed class PageEditOverlay : Border
 
     public void SetRegion(PageInputRegion? region, string? family, double scale, double inputHeight, bool fallback)
     {
-        _heading.Text = fallback || region is null
-            ? "紙面編集（論理入力欄全体・補助表示）"
-            : $"紙面編集（論理入力欄全体 / このページ: {region.SourceStart}〜{region.SourceEnd}）";
+        var scope = Draft.IsPageRange
+            ? $"開始ページの範囲: {Draft.RangeStart}〜{Draft.CurrentEnd}"
+            : "論理入力欄全体";
+        var shifted = Draft.IsPageRange && (region is null ||
+            region.SourceStart != Draft.RangeStart || region.SourceEnd != Draft.CurrentEnd);
+        _heading.Text = "紙面編集（" + scope +
+            (shifted ? " / 再組版で境界が変化・範囲維持" : "") +
+            (fallback ? " / 補助表示" : "") + "）";
         _input.Height = inputHeight;
         if (region is null || string.IsNullOrWhiteSpace(family)) return;
         // Do not recreate the TextBox or reassign Text, selection or caret.
@@ -79,9 +84,9 @@ internal sealed class PageEditOverlay : Border
     public void FocusAtSource()
     {
         _input.Focus();
-        _input.SelectionStart = Draft.Target.Start;
-        _input.SelectionEnd = Draft.Target.Start;
-        _input.CaretIndex = Draft.Target.Start;
+        _input.SelectionStart = Draft.InitialCaret;
+        _input.SelectionEnd = Draft.InitialCaret;
+        _input.CaretIndex = Draft.InitialCaret;
     }
 
     public void Report(string error) { _status.Text = error; _discardPending.IsVisible = true; }

@@ -676,12 +676,12 @@ public sealed class EditorWindow : Window
         }
     }
 
-    private PageEditDraft BeginPageEdit(ProjectSnapshot snapshot, PageTextTarget target)
+    private PageEditDraft BeginPageEdit(ProjectSnapshot snapshot, PageTextTarget target, PageInputRegion? region)
     {
         CancelDrag(); FlushInputs();
         if (!ReferenceEquals(snapshot, _session.Snapshot))
             throw new InvalidOperationException("文書が変更されています。再組版してください。");
-        var draft = new PageEditDraft(snapshot, target);
+        var draft = new PageEditDraft(snapshot, target, region);
         Select(target.PartId);
         return draft;
     }
