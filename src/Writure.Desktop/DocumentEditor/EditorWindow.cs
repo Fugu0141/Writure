@@ -69,7 +69,8 @@ public sealed class EditorWindow : Window
         _lease = lease;
         _imageCache = new TemplateImageCache(lease.ReadImage);
         _session = new DocumentSession(lease.Snapshot);
-        _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels);
+        _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels,
+            BeginPageEdit, ApplyPageEdit, active => _surface.IsEnabled = !active);
         _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
@@ -81,7 +82,11 @@ public sealed class EditorWindow : Window
         publish.Click += async (_, _) => await PreviewAsync();
         toolbar.Children.Add(publish);
         var pageToggle = new CheckBox { Content = "ページ構成" };
-        pageToggle.Click += (_, _) => _pageInspector.SetOpen(pageToggle.IsChecked == true, _session.Snapshot, _selected);
+        pageToggle.Click += (_, _) =>
+        {
+            if (_pageInspector.IsEditing) { pageToggle.IsChecked = true; _status.Text = "紙面編集を反映または取り消してください。"; return; }
+            _pageInspector.SetOpen(pageToggle.IsChecked == true, _session.Snapshot, _selected);
+        };
         toolbar.Children.Add(pageToggle);
         AddButton(toolbar, "＋本文", () => Insert(PartKind.Body));
         AddButton(toolbar, "＋見出し", () => Insert(PartKind.Heading));
@@ -173,6 +178,11 @@ public sealed class EditorWindow : Window
         AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
         Closing += (_, e) =>
         {
+            if (_pageInspector.IsEditing)
+            {
+                e.Cancel = true; _discard = false;
+                _status.Text = "紙面編集を反映または取り消してから閉じてください。"; return;
+            }
             CancelDrag();
             if (!_discard)
             {
@@ -619,6 +629,22 @@ public sealed class EditorWindow : Window
         }
     }
 
+    private PageEditDraft BeginPageEdit(ProjectSnapshot snapshot, PageTextTarget target)
+    {
+        CancelDrag(); FlushInputs();
+        if (!ReferenceEquals(snapshot, _session.Snapshot))
+            throw new InvalidOperationException("文書が変更されています。再組版してください。");
+        return new PageEditDraft(snapshot, target);
+    }
+
+    private void ApplyPageEdit(PageEditDraft draft, string text)
+    {
+        draft.Apply(_session, text);
+        // Model commit is complete even if rebuilding a native control fails.
+        try { RenderParts(draft.Target.PartId, false); _discardButton.IsVisible = false; }
+        catch (Exception ex) { _status.Text = "反映済みですが編集表示を更新できません: " + ex.Message; }
+    }
+
     private void JumpToText(ProjectSnapshot snapshot, PageTextTarget target)
     {
         if (!ReferenceEquals(snapshot, _session.Snapshot)) return;
@@ -839,6 +865,7 @@ public sealed class EditorWindow : Window
 
     private void FlushInputs()
     {
+        if (_pageInspector.IsEditing) throw new InvalidOperationException("紙面編集を反映または取り消してください。");
         FlushNativeInputs();
         // TextChanged can be deferred by the framework. Do not lose text if a
         // command/save/close arrives before the first gap event is delivered.
@@ -895,6 +922,7 @@ public sealed class EditorWindow : Window
 
     private void OnShortcut(object? sender, KeyEventArgs e)
     {
+        if (_pageInspector.IsEditing) return; // native overlay editing and IME own keys
         if (_dragPointer is not null)
         {
             if (e.Key == Key.Escape) { CancelDrag(); e.Handled = true; }

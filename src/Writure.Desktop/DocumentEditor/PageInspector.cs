@@ -19,6 +19,13 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly Action<Guid> _jump;
     private readonly Action<ProjectSnapshot, PageTextTarget> _jumpText;
     private readonly Action<ProjectSnapshot?, PagePartIndex?> _layoutChanged;
+    private readonly Func<ProjectSnapshot, PageTextTarget, PageEditDraft> _beginEdit;
+    private readonly Action<PageEditDraft, string> _applyEdit;
+    private readonly Action<bool> _editingChanged;
+    private readonly Canvas _editLayer = new() { ClipToBounds = true };
+    private readonly CheckBox _editMode = new() { Content = "紙面編集（試作）" };
+    private PageEditOverlay? _overlay;
+    public bool IsEditing => _overlay is not null;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(800) };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _pageLabel = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -38,13 +45,16 @@ internal sealed class PageInspector : Border, IDisposable
     private long? _renderedVersion;
 
     public PageInspector(IImageAssets assets, Action<Guid> jump,
-        Action<ProjectSnapshot, PageTextTarget> jumpText, Action<ProjectSnapshot?, PagePartIndex?> layoutChanged)
+        Action<ProjectSnapshot, PageTextTarget> jumpText, Action<ProjectSnapshot?, PagePartIndex?> layoutChanged,
+        Func<ProjectSnapshot, PageTextTarget, PageEditDraft> beginEdit, Action<PageEditDraft, string> applyEdit,
+        Action<bool> editingChanged)
     {
         _assets = assets; _jump = jump; _jumpText = jumpText; _layoutChanged = layoutChanged;
+        _beginEdit = beginEdit; _applyEdit = applyEdit; _editingChanged = editingChanged;
         IsVisible = false; Padding = new Thickness(8);
         BorderThickness = new Thickness(1); BorderBrush = Brushes.Gray;
         var refresh = new Button { Content = "再組版" };
-        refresh.Click += async (_, _) => { _timer.Stop(); _gate.Invalidate(); _layoutChanged(null, null); DisableNavigation(); await RefreshAsync(); };
+        refresh.Click += async (_, _) => { if (IsEditing) return; _timer.Stop(); _gate.Invalidate(); _layoutChanged(null, null); DisableNavigation(); await RefreshAsync(); };
         _previous.Click += (_, _) => ShowPage(_page - 1);
         _next.Click += (_, _) => ShowPage(_page + 1);
         _image.PointerPressed += OnPagePressed;
@@ -54,7 +64,13 @@ internal sealed class PageInspector : Border, IDisposable
         nav.Children.Add(refresh);
         var body = new StackPanel { Spacing = 6 };
         body.Children.Add(new TextBlock { Text = "出版時のページ構成（文字をクリックして編集位置へ）", FontWeight = FontWeight.Bold });
-        body.Children.Add(nav); body.Children.Add(_status); body.Children.Add(_image);
+        body.Children.Add(nav); body.Children.Add(_editMode); body.Children.Add(_status);
+        var pageSurface = new Grid();
+        pageSurface.Children.Add(_image);
+        pageSurface.Children.Add(_editLayer);
+        _editLayer.IsHitTestVisible = false;
+        _editLayer.SizeChanged += (_, _) => PositionOverlay();
+        body.Children.Add(pageSurface);
         body.Children.Add(new TextBlock { Text = "このページのパーツ（クリックで編集へ）", TextWrapping = TextWrapping.Wrap });
         body.Children.Add(_links);
         Child = new ScrollViewer { Content = body };
@@ -63,7 +79,7 @@ internal sealed class PageInspector : Border, IDisposable
 
     public void SetOpen(bool open, ProjectSnapshot snapshot, Guid? selected)
     {
-        if (_disposed) return;
+        if (_disposed || (!open && IsEditing)) return;
         IsVisible = open;
         if (!open)
         {
@@ -83,6 +99,11 @@ internal sealed class PageInspector : Border, IDisposable
         var changed = _pending?.Revision != snapshot.Revision;
         var selectionChanged = _selected != selected;
         _pending = snapshot; _selected = selected;
+        if (IsEditing)
+        {
+            if (changed) { _gate.Invalidate(); _layoutChanged(null, null); _overlay?.Report("文書が変更されました。反映できません。下書きをコピーしてから取り消してください。"); }
+            return;
+        }
         if (changed)
         {
             _gate.Invalidate();
@@ -108,7 +129,7 @@ internal sealed class PageInspector : Border, IDisposable
 
     private async Task RefreshAsync()
     {
-        if (_disposed || !IsVisible || _pending is not { } snapshot) return;
+        if (_disposed || !IsVisible || IsEditing || _pending is not { } snapshot) return;
         if (_gate.Request() is not long version) return;
         var selected = _selected;
         var preferred = _page;
@@ -163,22 +184,73 @@ internal sealed class PageInspector : Border, IDisposable
     private void OnPagePressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(_image).Properties.IsLeftButtonPressed ||
-            !IsCurrent || _rendered is not { } snapshot || _publication is null || _bitmap is null) return;
+            IsEditing || !IsCurrent || _rendered is not { } snapshot || _publication is null || _bitmap is null) return;
         try
         {
             var position = e.GetPosition(_image);
             var point = PageHitTesting.FromUniformImage(position.X, position.Y, _image.Bounds.Width, _image.Bounds.Height,
                 _bitmap.PixelSize.Width, _bitmap.PixelSize.Height, PreparedPublication.PreviewPixelsPerPoint);
             if (point is not { } paper || _publication.HitTestText(_page, paper) is not { } target) return;
-            _jumpText(snapshot, target);
+            if (_editMode.IsChecked == true) BeginOverlay(snapshot, target, position.Y);
+            else _jumpText(snapshot, target);
             e.Handled = true;
         }
         catch (Exception ex) { _status.Text = "入力位置を指定できません: " + ex.Message; }
     }
 
+    private void BeginOverlay(ProjectSnapshot snapshot, PageTextTarget target, double y)
+    {
+        var draft = _beginEdit(snapshot, target);
+        var overlay = new PageEditOverlay(draft, y, ApplyOverlay, EndOverlay);
+        _timer.Stop();
+        _gate.Invalidate(); // A late result must not replace the frozen page.
+        _overlay = overlay;
+        _editLayer.Children.Add(overlay); _editLayer.IsHitTestVisible = true;
+        _editMode.IsEnabled = false;
+        DisableNavigation();
+        _editingChanged(true);
+        _status.Text = "紙面編集：反映または取り消すまで紙面を固定します。";
+        PositionOverlay();
+        Dispatcher.UIThread.Post(() => { if (_overlay == overlay) overlay.FocusAtSource(); });
+    }
+
+    private void PositionOverlay()
+    {
+        if (_overlay is not { } overlay) return;
+        var width = _editLayer.Bounds.Width;
+        var height = _editLayer.Bounds.Height;
+        if (width <= 0 || height <= 0) return;
+        overlay.Width = Math.Max(1, width - 8);
+        overlay.Height = Math.Min(210, height);
+        Canvas.SetLeft(overlay, 4);
+        Canvas.SetTop(overlay, Math.Clamp(overlay.AnchorY - 24, 0, Math.Max(0, height - overlay.Height)));
+    }
+
+    private void ApplyOverlay(PageEditOverlay overlay)
+    {
+        if (_overlay != overlay) return;
+        try
+        {
+            _applyEdit(overlay.Draft, overlay.Text);
+            EndOverlay();
+        }
+        catch (Exception ex) { overlay.Report(ex.Message); }
+    }
+
+    private void EndOverlay()
+    {
+        _overlay = null;
+        _editLayer.Children.Clear(); _editLayer.IsHitTestVisible = false;
+        _editMode.IsEnabled = true;
+        _editingChanged(false);
+        _layoutChanged(null, null);
+        _status.Text = "再組版待ち";
+        if (!_disposed && IsVisible) { _timer.Stop(); _timer.Start(); }
+    }
+
     private void ShowPage(int page)
     {
-        if (!IsCurrent || _publication is null || page < 0 || page >= _publication.Pages.Length) return;
+        if (IsEditing || !IsCurrent || _publication is null || page < 0 || page >= _publication.Pages.Length) return;
         if (page == _page) { UpdateNavigation(); return; }
         try
         {
@@ -194,7 +266,7 @@ internal sealed class PageInspector : Border, IDisposable
 
     private void UpdateNavigation()
     {
-        if (_index is null || _rendered is null) return;
+        if (IsEditing || _index is null || _rendered is null) return;
         _pageLabel.Text = $"{_page + 1} / {_index.PageCount}";
         _previous.IsEnabled = _page > 0;
         _next.IsEnabled = _page + 1 < _index.PageCount;
@@ -247,6 +319,7 @@ internal sealed class PageInspector : Border, IDisposable
     {
         if (_disposed) return;
         _disposed = true; _timer.Stop(); _gate.Invalidate();
+        _overlay = null; _editLayer.Children.Clear();
         ReleasePublication(); _pending = null;
     }
 }

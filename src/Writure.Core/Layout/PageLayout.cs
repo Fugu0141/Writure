@@ -36,7 +36,20 @@ public interface ITextMeasurer
 
 public abstract record DrawCommand;
 // A null source means a fixed label or a drawing command with no editable text.
-public sealed record TextSource(Guid? FieldId, int Start, ImmutableArray<int> CaretOffsets = default);
+public sealed record TextSource(Guid? FieldId, int Start, ImmutableArray<int> CaretOffsets = default)
+{
+    public bool Equals(TextSource? other) => other is not null && FieldId == other.FieldId &&
+        Start == other.Start && CaretOffsets.IsDefault == other.CaretOffsets.IsDefault &&
+        (CaretOffsets.IsDefault || CaretOffsets.AsSpan().SequenceEqual(other.CaretOffsets.AsSpan()));
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(FieldId); hash.Add(Start); hash.Add(CaretOffsets.IsDefault);
+        if (!CaretOffsets.IsDefault) foreach (var offset in CaretOffsets) hash.Add(offset);
+        return hash.ToHashCode();
+    }
+}
 public sealed record DrawLine(Guid PartId, string Text, TextStyle Style, double X, double Baseline,
     TextSource? Source = null) : DrawCommand;
 public sealed record DrawImage(Guid PartId, string ImageId, double X, double Y, double Width, double Height) : DrawCommand;

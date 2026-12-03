@@ -1,4 +1,4 @@
-# Checkpoint 09c — physical page text hit testing
+# Checkpoint 09d — experimental native page edit overlay
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -126,6 +126,10 @@ RELEASE_READINESS.md maps all 18 acceptance criteria to implementation and missi
 ## Physical page text hit testing (Checkpoint 09c)
 
 09b passed the three-OS regression jobs and strict audit (run 47140170117). Every editable DrawLine carries original UTF-16 caret offsets, including CRLF and tab expansion across wraps. PageHitTesting maps centered Uniform image coordinates through the real PNG raster scale to points, checks line boxes in reverse text drawing order, and chooses the nearest grapheme boundary by the publication's own measured prefix advances. Fixed labels and page whitespace are not editable; graphical occlusion is not hit-tested. PreparedPublication owns the measurement resources. The inspector's page bitmap accepts left-clicks when current, calling the existing snapshot/text-validated native caret navigation. The renderer remains a non-editable projection: typing still takes place in the native continuous editor; this is not in-place physical fragment editing. Tests cover transforms, wrapped tabs, CRLF, grapheme boundaries, overlapping text, fixed labels and prepared publication integration. No schema change. Windows pointer/DPI/IME validation remains pending.
+
+## Experimental native page edit overlay (Checkpoint 09d)
+
+09c audit passed, but all three OS regression jobs failed one test (TemplateLayoutTests.PlaceholderDoesNotAffectPublicationGeometryOrText) because TextSource's ImmutableArray used identity equality. 09d supplies structural equality/hash and regression coverage; the failed assertion is retained. The optional inspector's 紙面編集（試作） mode opens a native multiline TextBox overlay near a clicked editable line, with the original caret offset. PageEditDraft holds the complete logical input and base snapshot; explicit 反映 applies one revision-checked literal edit/undo, while 取り消す leaves the model unchanged. The underlying bitmap stays frozen and ordinary surface is disabled during the draft; navigation and save/close commands require apply or cancel. Native text keys belong to the overlay. Changes to the source snapshot reject apply without deleting the draft. The overlay is not exact line-position WYSIWYG, edits an entire logical field rather than a page-local fragment, and is not included in auto recovery until applied. The existing continuous native editor remains available after cancel/apply. Windows IME and focus tests remain pending, as does integrated full-page editing. Format unchanged.
 
 ## Storage format 9 (development)
 
