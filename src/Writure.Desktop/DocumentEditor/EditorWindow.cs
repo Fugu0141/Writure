@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Writure.Core.Editing;
 using Writure.Core.Model;
 using Writure.Core.Ports;
+using Writure.Infrastructure.Publishing;
 
 namespace Writure.Desktop.DocumentEditor;
 
@@ -31,6 +32,9 @@ public sealed class EditorWindow : Window
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
         AddButton(toolbar, "保存 (Ctrl+S)", Save);
+        var publish = new Button { Content = "出版プレビュー / PDF", Margin = new Thickness(0, 0, 4, 4) };
+        publish.Click += async (_, _) => await PreviewAsync();
+        toolbar.Children.Add(publish);
         AddButton(toolbar, "＋本文", () => Insert(PartKind.Body));
         AddButton(toolbar, "＋見出し", () => Insert(PartKind.Heading));
         AddButton(toolbar, "本文に変更", () => ChangeKind(PartKind.Body));
@@ -218,6 +222,27 @@ public sealed class EditorWindow : Window
         Title = _session.Snapshot.Name + (_session.IsDirty ? " *" : "") + " — Writure";
         _undo.IsEnabled = _session.CanUndo;
         _redo.IsEnabled = _session.CanRedo;
+    }
+
+    private bool _previewOpen;
+
+    private async Task PreviewAsync()
+    {
+        if (_previewOpen) return;
+        _previewOpen = true;
+        try
+        {
+            FlushInputs();
+            UpdateState();
+            using var publication = PreparedPublication.Create(_session.Snapshot);
+            var preview = new PublicationWindow(publication, _session.IsDirty);
+            await preview.ShowDialog(this);
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "出版できません。執筆内容は保持されています: " + ex.Message;
+        }
+        finally { _previewOpen = false; }
     }
 
     private void Save()

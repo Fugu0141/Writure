@@ -2,4 +2,9 @@
   <ItemGroup>
     <ProjectReference Include="../Writure.Core/Writure.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Match the native Skia version used by Avalonia 11.3.0. -->
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="2.88.9" />
+  </ItemGroup>
 </Project>
