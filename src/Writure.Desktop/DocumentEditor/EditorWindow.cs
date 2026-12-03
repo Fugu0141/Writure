@@ -74,7 +74,7 @@ public sealed class EditorWindow : Window
         _imageCache = new TemplateImageCache(lease.ReadImage);
         _session = new DocumentSession(lease.Snapshot);
         _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels,
-            BeginPageEdit, ApplyPageEdit, FinishPageEdit, active => _surface.IsEnabled = !active);
+            BeginPageEdit, ApplyPageEdit, FinishPageEdit, active => _surface.IsEnabled = !active, InsertFromPaperAsync);
         _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
@@ -674,6 +674,26 @@ public sealed class EditorWindow : Window
             ToolTip.SetTip(handle, pages.IsEmpty ? "クリックで選択 / Deleteで削除 / ドラッグで移動" :
                 $"出版ページ: {string.Join(", ", pages.Take(8).Select(p => p + 1))}{(pages.Length > 8 ? "…" : "")} / クリックで選択 / Deleteで削除");
         }
+    }
+
+    private async Task InsertFromPaperAsync(ProjectSnapshot snapshot, PageInsertionTarget gap)
+    {
+        CancelDrag(); FlushInputs();
+        if (!ReferenceEquals(snapshot, _session.Snapshot))
+            throw new InvalidOperationException("文書が変更されました。再組版して挿入位置を選び直してください。");
+        var dialog = new PageInsertWindow(snapshot, gap.Label, (kind, text, template, fields) =>
+        {
+            var id = _session.InsertPaperPart(snapshot, gap.After, kind, text, template, fields);
+            // Insertion is already committed. Do not invite a duplicate retry
+            // if rebuilding the continuous controls fails.
+            try { RenderParts(id, false); _discardButton.IsVisible = false; }
+            catch (Exception ex)
+            {
+                _status.Text = "挿入済みですが表示更新に失敗しました: " + ex.Message;
+                UpdateState();
+            }
+        });
+        await dialog.ShowDialog(this);
     }
 
     private PageEditDraft BeginPageEdit(ProjectSnapshot snapshot, PageTextTarget target, PageInputRegion? region)

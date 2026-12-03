@@ -24,6 +24,9 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly Action<PageEditDraft, string> _applyEdit;
     private readonly Action<PageEditDraft> _finishEdit;
     private readonly Action<bool> _editingChanged;
+    private readonly Func<ProjectSnapshot, PageInsertionTarget, Task> _insertPart;
+    private readonly StackPanel _insertion = new() { Spacing = 3 };
+    private bool _inserting;
     private readonly Canvas _editLayer = new() { ClipToBounds = true };
     private readonly CheckBox _editMode = new() { Content = "紙面編集（試作）" };
     private readonly CheckBox _wholeField = new() { Content = "入力欄全体を編集", IsVisible = false };
@@ -56,10 +59,11 @@ internal sealed class PageInspector : Border, IDisposable
     public PageInspector(IImageAssets assets, Action<Guid> jump,
         Action<ProjectSnapshot, PageTextTarget> jumpText, Action<ProjectSnapshot?, PagePartIndex?> layoutChanged,
         Func<ProjectSnapshot, PageTextTarget, PageInputRegion?, PageEditDraft> beginEdit, Action<PageEditDraft, string> applyEdit,
-        Action<PageEditDraft> finishEdit, Action<bool> editingChanged)
+        Action<PageEditDraft> finishEdit, Action<bool> editingChanged,
+        Func<ProjectSnapshot, PageInsertionTarget, Task> insertPart)
     {
         _assets = assets; _jump = jump; _jumpText = jumpText; _layoutChanged = layoutChanged;
-        _beginEdit = beginEdit; _applyEdit = applyEdit; _finishEdit = finishEdit; _editingChanged = editingChanged;
+        _beginEdit = beginEdit; _applyEdit = applyEdit; _finishEdit = finishEdit; _editingChanged = editingChanged; _insertPart = insertPart;
         IsVisible = false; Padding = new Thickness(8);
         BorderThickness = new Thickness(1); BorderBrush = Brushes.Gray;
         var refresh = new Button { Content = "再組版" };
@@ -80,6 +84,7 @@ internal sealed class PageInspector : Border, IDisposable
         _pageSurface.Children.Add(_editLayer);
         _editLayer.IsHitTestVisible = false;
         _editLayer.SizeChanged += (_, _) => PositionOverlay();
+        body.Children.Add(_insertion);
         body.Children.Add(_pageSurface);
         _linkHeading.Text = "このページのパーツ（クリックで編集へ）";
         body.Children.Add(_linkHeading);
@@ -454,6 +459,7 @@ internal sealed class PageInspector : Border, IDisposable
         var selectedPages = _selected is Guid id ? _index.PagesForPart(id) : [];
         _status.Text = selectedPages.IsEmpty ? $"全 {_index.PageCount} ページ / revision {_rendered.Revision}"
             : $"選択パーツ: {selectedPages[0] + 1}〜{selectedPages[^1] + 1} ページ / revision {_rendered.Revision}";
+        UpdateInsertion();
         _links.Children.Clear();
         var parts = _rendered.Parts.ToDictionary(p => p.Id);
         foreach (var idOnPage in _index.PartsOnPage(_page))
@@ -489,10 +495,36 @@ internal sealed class PageInspector : Border, IDisposable
         }
     }
 
+    private void UpdateInsertion()
+    {
+        _insertion.Children.Clear();
+        _insertion.IsVisible = _central;
+        if (!_central || IsEditing || !IsCurrent || _rendered is not { } snapshot || _index is null) return;
+        var gaps = PageInsertion.Gaps(snapshot, _index, _page);
+        if (gaps.IsEmpty)
+        {
+            _insertion.Children.Add(new TextBlock { Text = "このページはパーツの途中です。挿入はパーツの境界で行えます。", TextWrapping = TextWrapping.Wrap });
+            return;
+        }
+        var selector = new ComboBox { ItemsSource = gaps.Select(g => g.Label).ToArray(), SelectedIndex = 0 };
+        var add = new Button { Content = "＋ この位置にパーツを挿入", IsEnabled = !_inserting };
+        add.Click += async (_, _) =>
+        {
+            if (_inserting || IsEditing || !IsCurrent || !ReferenceEquals(snapshot, _rendered) ||
+                selector.SelectedIndex < 0 || selector.SelectedIndex >= gaps.Length) return;
+            _inserting = true; add.IsEnabled = false;
+            try { await _insertPart(snapshot, gaps[selector.SelectedIndex]); }
+            catch (Exception ex) { _status.Text = "挿入できません: " + ex.Message; }
+            finally { _inserting = false; if (!_disposed && IsCurrent) UpdateInsertion(); }
+        };
+        _insertion.Children.Add(selector);
+        _insertion.Children.Add(add);
+    }
+
     private void DisableNavigation()
     {
         _previous.IsEnabled = false; _next.IsEnabled = false;
-        _links.Children.Clear();
+        _links.Children.Clear(); _insertion.Children.Clear();
     }
 
     private void ReleasePublication()

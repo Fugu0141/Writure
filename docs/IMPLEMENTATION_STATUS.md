@@ -1,4 +1,4 @@
-# Checkpoint 09i — cross-page logical input navigation
+# Checkpoint 09j — insertion from the paper workspace
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -152,6 +152,10 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 ## Cross-page logical input navigation (Checkpoint 09i)
 
 09h passed the entire CI matrix, dependency audit and Windows ZIP smoke (run 47144383265). The overlay adds explicit previous/next fragment and caret-page buttons. PageFragmentNavigation finds destinations by the latest source offsets and stable part/field IDs, skipping blank pages and unrelated fields. A move first flushes native text; stale layouts request reflow and require another click rather than using obsolete ranges. The destination draft and bitmap are prepared before replacing the old overlay; the same document session, history and recovery remain active. The destination starts a new local restore scope. Wrap boundary ties prefer the current page for caret lookup; undrawn newline offsets can use the whole-input fallback. No automatic plain-arrow/Enter interception or automatic replacement while typing; this deliberately avoids guessing IME composition state. Navigation is explicit, and the native input is recreated only on an explicit successful move. Exact physical wrapping, direct insertion and IL in paper mode, Windows IME/DPI verification and font reproducibility remain open. No schema change.
+
+## Insertion from the paper workspace (Checkpoint 09j)
+
+09i passed all three desktop/test jobs and strict audit (run 47145272604; Windows package was still running at inspection). PageInsertion offers logical gaps only at the first or last physical page of each flowing part, with document start/end on the respective outer pages. Fixed overlays are not anchors; a middle continuation alone has no gap. The central paper workspace exposes a gap selector and insertion button. A native modal input form selects body, heading or latest template version and accepts all initial field values; cancel leaves the document unchanged. Standard text is literal and nonempty. The snapshot identity and anchor are checked before one atomic insertion/undo; selected part, shared history, assets and reflow are retained. The new part is not split into physical fragments. This is a page-workspace insertion form, not in-place typing in page whitespace; direct gap typing, live trigger conversion and IL drag on physical pages remain open. Existing continuous editor remains available. No schema change; GUI/IME verification pending.
 
 ## Storage format 9 (development)
 

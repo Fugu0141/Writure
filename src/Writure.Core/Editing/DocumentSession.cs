@@ -92,6 +92,35 @@ public sealed class DocumentSession
         return part.Id;
     }
 
+    // One insertion transaction, including all initial field values. Never
+    // split a logical part or use a fixed overlay as a flowing gap anchor.
+    public Guid InsertPaperPart(ProjectSnapshot expected, Guid? after, PartKind kind,
+        string text, TemplateReference? reference = null, ImmutableArray<FieldValue>? fields = null)
+    {
+        if (!ReferenceEquals(expected, Snapshot))
+            throw new InvalidOperationException("文書が変更されました。最新の紙面で挿入位置を選び直してください。");
+        ArgumentNullException.ThrowIfNull(text);
+        var index = after.HasValue ? IndexOf(after.Value) + 1 : 0;
+        if (after.HasValue && Snapshot.Parts[index - 1].Placement is not null)
+            throw new InvalidOperationException("流し込みの挿入位置ではありません。");
+        DocumentPart part;
+        if (reference is { } t)
+        {
+            var definition = Snapshot.GetTemplate(t);
+            if (kind != PartKind.Body || text.Length != 0)
+                throw new ArgumentException("自作パーツは入力欄を指定してください。");
+            part = new(Guid.NewGuid(), kind, "", null, t, fields ?? definition.DefaultFields());
+        }
+        else
+        {
+            if (fields is not null || text.Length == 0)
+                throw new ArgumentException("本文または見出しを入力してください。");
+            part = DocumentPart.Create(kind, text);
+        }
+        Apply(Snapshot.Parts.Insert(index, part));
+        return part.Id;
+    }
+
     public Guid InsertBefore(Guid before, PartKind kind)
     {
         var index = IndexOf(before);
