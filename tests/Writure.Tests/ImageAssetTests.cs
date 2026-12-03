@@ -92,5 +92,41 @@ public sealed class ImageAssetTests : IDisposable
         Assert.Empty(lease.Snapshot.Definitions);
     }
 
+    [Fact]
+    public void RescueCopiesValidImagesAndReportsMissingOnesWithoutChangingReferences()
+    {
+        var store = new JsonProjectStore();
+        string entry, id;
+        var png = Png();
+        using (var lease = store.Create(_root, "Book"))
+        {
+            entry = lease.EntryPath;
+            id = lease.StoreImage(png);
+            var s = new DocumentSession(lease.Snapshot);
+            var t = Template(id);
+            s.RegisterTemplate(t); s.InsertTemplate(null, t.Reference);
+            lease.Save(s.Snapshot);
+        }
+        File.WriteAllText(entry, "broken");
+        var candidate = store.Scan(entry).Candidates.First();
+        var result = store.RescueCopy(entry, candidate, _root, "ValidCopy");
+        using (var copy = result.Lease)
+        {
+            Assert.Empty(result.MissingAssets);
+            Assert.Equal(png, copy.ReadImage(id));
+            using var publication = PreparedPublication.Create(copy.Snapshot, copy);
+            Assert.IsType<DrawImage>(publication.Page.Commands[0]);
+        }
+        File.Delete(Path.Combine(_root, "Book", "assets", id + ".png"));
+        var missing = store.RescueCopy(entry, candidate, _root, "MissingCopy");
+        using var missingLease = missing.Lease;
+        Assert.Equal(id, Assert.Single(missing.MissingAssets));
+        Assert.Equal(id, missingLease.Snapshot.Definitions[0].Elements[0].ImageId);
+        var edited = new DocumentSession(missingLease.Snapshot);
+        edited.ReplacePartText(edited.Snapshot.Parts[^1].Id, "Still editable");
+        missingLease.Save(edited.Snapshot);
+        Assert.Equal("broken", File.ReadAllText(entry));
+    }
+
     public void Dispose() => Directory.Delete(_root, true);
 }

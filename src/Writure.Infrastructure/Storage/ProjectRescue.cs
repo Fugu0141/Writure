@@ -34,7 +34,7 @@ public sealed partial class JsonProjectStore
             using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
             if (json.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
                 json.RootElement.TryGetProperty("formatVersion", out var version) &&
-                version.TryGetInt32(out var number) && number > FormatVersion)
+                version.ValueKind == System.Text.Json.JsonValueKind.Number && version.TryGetInt32(out var number) && number > FormatVersion)
                 throw new NotSupportedException("新しい形式のプロジェクトです。対応するWritureで開いてください。");
             return ReadManifest(path);
         }
@@ -54,7 +54,7 @@ public sealed partial class JsonProjectStore
             var draft = AtomicJson.Read<RecoveryEnvelope>(file);
             if (draft.FormatVersion != FormatVersion || !Guid.TryParseExact(draft.BaseGeneration, "N", out _))
                 throw new InvalidDataException("未対応の回復データです。");
-            snapshot = draft.Snapshot;
+            snapshot = draft.Snapshot ?? throw new InvalidDataException("回復データに文書がありません。");
             snapshot.Validate();
             written = draft.WrittenAt;
         }
