@@ -1,4 +1,4 @@
-# Checkpoint 09b — physical page source navigation
+# Checkpoint 09c — physical page text hit testing
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -122,6 +122,10 @@ RELEASE_READINESS.md maps all 18 acceptance criteria to implementation and missi
 ## Physical page source navigation (Checkpoint 09b)
 
 09a commit 52a3a62 passed all five CI jobs (run 47139312979). DrawLine now carries optional TextSource (editable field ID or standard body, original UTF-16 start). PrintableSource maps CRLF and expanded tabs to original character positions, and adaptive template splitting preserves source information through translations. Fixed labels have no editable source. PagePartIndex provides page-local editable targets; the inspector exposes the first line of each editable field on the selected page and jumps to that native input's actual source caret, without splitting the stored logical part. A snapshot identity and exact text check rejects obsolete targets. While the inspector has a current layout, part handles expose actual publication page membership in tooltips; stale labels are cleared. The inspector remains optional, and the native continuous surface does not yet reproduce physical line geometry or edit rendered page fragments in place. No schema change. Windows focus, scrolling and IME tests remain open.
+
+## Physical page text hit testing (Checkpoint 09c)
+
+09b passed the three-OS regression jobs and strict audit (run 47140170117). Every editable DrawLine carries original UTF-16 caret offsets, including CRLF and tab expansion across wraps. PageHitTesting maps centered Uniform image coordinates through the real PNG raster scale to points, checks line boxes in reverse text drawing order, and chooses the nearest grapheme boundary by the publication's own measured prefix advances. Fixed labels and page whitespace are not editable; graphical occlusion is not hit-tested. PreparedPublication owns the measurement resources. The inspector's page bitmap accepts left-clicks when current, calling the existing snapshot/text-validated native caret navigation. The renderer remains a non-editable projection: typing still takes place in the native continuous editor; this is not in-place physical fragment editing. Tests cover transforms, wrapped tabs, CRLF, grapheme boundaries, overlapping text, fixed labels and prepared publication integration. No schema change. Windows pointer/DPI/IME validation remains pending.
 
 ## Storage format 9 (development)
 

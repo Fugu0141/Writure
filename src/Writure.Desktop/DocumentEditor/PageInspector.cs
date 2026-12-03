@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -46,11 +47,13 @@ internal sealed class PageInspector : Border, IDisposable
         refresh.Click += async (_, _) => { _timer.Stop(); _gate.Invalidate(); _layoutChanged(null, null); DisableNavigation(); await RefreshAsync(); };
         _previous.Click += (_, _) => ShowPage(_page - 1);
         _next.Click += (_, _) => ShowPage(_page + 1);
+        _image.PointerPressed += OnPagePressed;
+        ToolTip.SetTip(_image, "文字をクリックすると原文の入力位置へ移動します。");
         var nav = new WrapPanel { Orientation = Orientation.Horizontal };
         nav.Children.Add(_previous); nav.Children.Add(_pageLabel); nav.Children.Add(_next);
         nav.Children.Add(refresh);
         var body = new StackPanel { Spacing = 6 };
-        body.Children.Add(new TextBlock { Text = "出版時のページ構成", FontWeight = FontWeight.Bold });
+        body.Children.Add(new TextBlock { Text = "出版時のページ構成（文字をクリックして編集位置へ）", FontWeight = FontWeight.Bold });
         body.Children.Add(nav); body.Children.Add(_status); body.Children.Add(_image);
         body.Children.Add(new TextBlock { Text = "このページのパーツ（クリックで編集へ）", TextWrapping = TextWrapping.Wrap });
         body.Children.Add(_links);
@@ -155,6 +158,22 @@ internal sealed class PageInspector : Border, IDisposable
             if (_gate.Finish() && !_disposed && IsVisible)
                 await RefreshAsync();
         }
+    }
+
+    private void OnPagePressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(_image).Properties.IsLeftButtonPressed ||
+            !IsCurrent || _rendered is not { } snapshot || _publication is null || _bitmap is null) return;
+        try
+        {
+            var position = e.GetPosition(_image);
+            var point = PageHitTesting.FromUniformImage(position.X, position.Y, _image.Bounds.Width, _image.Bounds.Height,
+                _bitmap.PixelSize.Width, _bitmap.PixelSize.Height, PreparedPublication.PreviewPixelsPerPoint);
+            if (point is not { } paper || _publication.HitTestText(_page, paper) is not { } target) return;
+            _jumpText(snapshot, target);
+            e.Handled = true;
+        }
+        catch (Exception ex) { _status.Text = "入力位置を指定できません: " + ex.Message; }
     }
 
     private void ShowPage(int page)

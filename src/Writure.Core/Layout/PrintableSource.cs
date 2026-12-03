@@ -1,4 +1,5 @@
 using System.Text;
+using System.Collections.Immutable;
 
 namespace Writure.Core.Layout;
 
@@ -34,4 +35,7 @@ internal sealed class PrintableSource
     }
 
     public int SourceStart(int printableOffset) => _starts[printableOffset];
+
+    public ImmutableArray<int> CaretOffsets(int printableStart, int length) =>
+        ImmutableArray.Create(_starts, printableStart, checked(length + 1));
 }

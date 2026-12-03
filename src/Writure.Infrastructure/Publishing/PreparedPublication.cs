@@ -15,6 +15,7 @@ public sealed class PreparedPublication : IDisposable
     private bool _disposed;
     public ImmutableArray<PageLayout> Pages { get; }
     public PageLayout Page => Pages[0];
+    public const double PreviewPixelsPerPoint = 96.0 / 72;
     public long Revision { get; }
     public Guid ProjectId { get; }
     public string FontDescription => _backend.FontDescription;
@@ -42,7 +43,7 @@ public sealed class PreparedPublication : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (pageIndex < 0 || pageIndex >= Pages.Length) throw new ArgumentOutOfRangeException(nameof(pageIndex));
         var page = Pages[pageIndex];
-        const double scale = 96.0 / 72;
+        const double scale = PreviewPixelsPerPoint;
         using var bitmap = new SKBitmap((int)Math.Ceiling(page.Paper.Width * scale),
             (int)Math.Ceiling(page.Paper.Height * scale));
         using var canvas = new SKCanvas(bitmap);
@@ -54,6 +55,13 @@ public sealed class PreparedPublication : IDisposable
         using var data = image.Encode(SKEncodedImageFormat.Png, 100)
             ?? throw new IOException("プレビュー画像を生成できません。");
         return data.ToArray();
+    }
+
+    public PageTextTarget? HitTestText(int pageIndex, PaperPoint point)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (pageIndex < 0 || pageIndex >= Pages.Length) throw new ArgumentOutOfRangeException(nameof(pageIndex));
+        return PageHitTesting.Find(Pages[pageIndex], _backend, point);
     }
 
     public void ExportPdf(string outputPath)

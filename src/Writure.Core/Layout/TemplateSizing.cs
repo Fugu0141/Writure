@@ -6,7 +6,8 @@ using Writure.Core.Templates;
 
 namespace Writure.Core.Layout;
 
-public sealed record MeasuredTemplateLine(string Text, double X, double Baseline, int SourceStart = 0);
+public sealed record MeasuredTemplateLine(string Text, double X, double Baseline, int SourceStart = 0,
+    ImmutableArray<int> CaretOffsets = default);
 public sealed record MeasuredTemplateElement(TemplateElement Source, double Width, double Height,
     TextStyle Style, ImmutableArray<MeasuredTemplateLine> Lines);
 public sealed record MeasuredTemplate(double Width, double Height, ImmutableArray<MeasuredTemplateElement> Elements);
@@ -144,7 +145,8 @@ public sealed class TemplateSizing(ITextMeasurer measurer)
         {
             height = y + m.AboveBaseline + m.BelowBaseline;
             if (height > maxHeight + Epsilon) return false;
-            lines.Add(new(value, -Extent(value, style).Left, y + m.AboveBaseline, printable.SourceStart(printableStart)));
+            lines.Add(new(value, -Extent(value, style).Left, y + m.AboveBaseline, printable.SourceStart(printableStart),
+                printable.CaretOffsets(printableStart, value.Length)));
             y += step;
             return true;
         }
