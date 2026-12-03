@@ -30,6 +30,10 @@ public sealed class EditorWindow : Window
     private readonly StackPanel _parts = new() { VerticalAlignment = VerticalAlignment.Top };
     private readonly Grid _surface = new();
     private readonly Canvas _fixed = new();
+    private readonly Canvas _pageGuides = new() { IsHitTestVisible = false };
+    private int _guideCount;
+    private readonly TextBox _placementPage = new() { Text = "1", Width = 70 };
+    private bool _guideVisible;
     private readonly Dictionary<Guid, Grid> _rows = new();
     private readonly CheckBox _ilToggle = new() { Content = "IL", IsChecked = true };
     private IPointer? _dragPointer;
@@ -86,11 +90,22 @@ public sealed class EditorWindow : Window
         _ilToggle.Click += (_, _) =>
         {
             CancelDrag();
+            RefreshPageGuides();
             _status.Text = _ilToggle.IsChecked == true
                 ? "IL ON：流し込みパーツをドラッグして並べ替えます。"
                 : "IL OFF：ハンドルをドラッグして自由配置します。切替だけでは配置は変わりません。";
         };
         AddButton(toolbar, "流し込みへ戻す", ReturnToFlow);
+        var guides = new CheckBox { Content = "配置境界" };
+        guides.Click += (_, _) =>
+        {
+            _guideVisible = guides.IsChecked == true;
+            RefreshPageGuides();
+        };
+        toolbar.Children.Add(guides);
+        toolbar.Children.Add(new TextBlock { Text = "配置先ページ", VerticalAlignment = VerticalAlignment.Center });
+        toolbar.Children.Add(_placementPage);
+        AddButton(toolbar, "ページへ自由配置", PlaceOnPage);
         _undo.Click += (_, _) => History(false);
         _redo.Click += (_, _) => History(true);
         toolbar.Children.Add(_undo);
@@ -104,7 +119,9 @@ public sealed class EditorWindow : Window
         var printable = PaperSize.A4;
         _surface.MinHeight = (printable.Height - 2 * printable.Margin) * DipPerPoint;
         _surface.Children.Add(_parts);
+        _surface.Children.Add(_pageGuides);
         _surface.Children.Add(_fixed);
+        _parts.SizeChanged += (_, _) => RefreshPageGuides();
         _surface.PointerMoved += OnDragMove;
         _surface.PointerReleased += OnDragRelease;
         _surface.PointerCaptureLost += (_, _) => CancelDrag();
@@ -221,9 +238,9 @@ public sealed class EditorWindow : Window
                 _rows.Add(id, row);
                 if (part.Placement is { } placement)
                 {
-                    row.Width = placement.Width * DipPerPoint + (part.Template is null ? 0 : 26);
-                    Canvas.SetLeft(row, placement.X * DipPerPoint);
-                    Canvas.SetTop(row, placement.Y * DipPerPoint);
+                    row.Width = placement.Width * DipPerPoint + 26;
+                    Canvas.SetLeft(row, placement.X * DipPerPoint - 26);
+                    Canvas.SetTop(row, FreePlacement.SurfaceY(PaperSize.A4, placement) * DipPerPoint);
                     _fixed.Children.Add(row);
                 }
             }
@@ -248,6 +265,7 @@ public sealed class EditorWindow : Window
             }
         }
         finally { _rendering = false; }
+        RefreshPageGuides();
         UpdateState();
     }
 
@@ -318,8 +336,8 @@ public sealed class EditorWindow : Window
             else
             {
                 var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetTemplate(reference).Width : 180);
-                _freeCandidate = FreePlacement.Clamp(PaperSize.A4,
-                    (point.X - _grabOffset.X) / DipPerPoint,
+                _freeCandidate = FreePlacement.FromSurface(PaperSize.A4,
+                    (point.X - _grabOffset.X + 26) / DipPerPoint,
                     (point.Y - _grabOffset.Y) / DipPerPoint, width);
                 _ghost = new Border
                 {
@@ -347,7 +365,8 @@ public sealed class EditorWindow : Window
     {
         if (_ghost is null || _freeCandidate is null) return;
         Canvas.SetLeft(_ghost, _freeCandidate.X * DipPerPoint);
-        Canvas.SetTop(_ghost, _freeCandidate.Y * DipPerPoint);
+        Canvas.SetTop(_ghost, FreePlacement.SurfaceY(PaperSize.A4, _freeCandidate) * DipPerPoint);
+        _status.Text = $"自由配置先: {_freeCandidate.PageIndex + 1} ページ — Escでキャンセル";
     }
 
     private void UpdateDrag(Point point)
@@ -372,8 +391,8 @@ public sealed class EditorWindow : Window
         }
         else if (_freeCandidate is { } candidate)
         {
-            _freeCandidate = FreePlacement.Clamp(PaperSize.A4,
-                (point.X - _grabOffset.X) / DipPerPoint,
+            _freeCandidate = FreePlacement.FromSurface(PaperSize.A4,
+                (point.X - _grabOffset.X + 26) / DipPerPoint,
                 (point.Y - _grabOffset.Y) / DipPerPoint, candidate.Width);
             PositionGhost();
         }
@@ -439,6 +458,48 @@ public sealed class EditorWindow : Window
         _status.Text = "移動をキャンセルしました。";
     }
 
+    private void RefreshPageGuides()
+    {
+        var paper = PaperSize.A4;
+        var stride = FreePlacement.PageHeight(paper) * DipPerPoint;
+        var fixedCount = _session.Snapshot.Parts.Select(p => (p.Placement?.PageIndex ?? 0) + 1).DefaultIfEmpty(1).Max();
+        var flowCount = (int)Math.Clamp(Math.Ceiling(_parts.Bounds.Height / stride), 1, FixedPlacement.MaxPageCount);
+        var count = Math.Max(fixedCount, flowCount);
+        // The flow panel retains its natural height. Fixed anchors can extend
+        // the scroll surface even when no flow text reaches that page.
+        var minimum = count * stride;
+        if (Math.Abs(_surface.MinHeight - minimum) > 0.1) _surface.MinHeight = minimum;
+        _pageGuides.IsVisible = _guideVisible || _ilToggle.IsChecked != true;
+        if (!_pageGuides.IsVisible || _guideCount == count) return;
+        _guideCount = count;
+        _pageGuides.Children.Clear();
+        var width = (paper.Width - 2 * paper.Margin) * DipPerPoint;
+        for (var page = 0; page < count; page++)
+        {
+            var marker = new Border { Width = width, Height = 1, Background = Brushes.SteelBlue, Opacity = 0.65 };
+            Canvas.SetTop(marker, page * stride);
+            _pageGuides.Children.Add(marker);
+            var label = new TextBlock { Text = $"p.{page + 1}", FontSize = 11, Foreground = Brushes.SteelBlue };
+            Canvas.SetLeft(label, -55);
+            Canvas.SetTop(label, page * stride + 2);
+            _pageGuides.Children.Add(label);
+        }
+    }
+
+    private void PlaceOnPage() => RunCommand(() =>
+    {
+        if (_selected is not Guid id) return;
+        if (!int.TryParse(_placementPage.Text, out var page) || page < 1 || page > FixedPlacement.MaxPageCount)
+            throw new ArgumentException("配置先ページは1〜2000で指定してください。");
+        var part = _session.Snapshot.Parts.First(p => p.Id == id);
+        var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetTemplate(reference).Width : 180);
+        var placement = FreePlacement.Clamp(PaperSize.A4, part.Placement?.X ?? 0, part.Placement?.Y ?? 0, width, page - 1);
+        _session.SetPlacement(_session.Snapshot.Revision, id, placement);
+        RenderParts(id, false);
+        JumpToPart(id);
+        _status.Text = $"{page} ページへ自由配置しました。流し込みには影響しません。";
+    });
+
     private void ReturnToFlow() => RunCommand(() =>
     {
         if (_selected is not Guid id) return;
@@ -457,6 +518,8 @@ public sealed class EditorWindow : Window
     {
         if (!_rows.ContainsKey(id)) return;
         _selected = id;
+        var selectedPart = _session.Snapshot.Parts.First(p => p.Id == id);
+        if (selectedPart.Placement is { } fixedPlacement) _placementPage.Text = (fixedPlacement.PageIndex + 1).ToString();
         if (!_rendering)
         {
             RefreshInputSuggestions();

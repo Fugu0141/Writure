@@ -65,7 +65,7 @@ public sealed class SinglePageLayout(ITextMeasurer measurer)
 
 public sealed class PaginatedLayout(ITextMeasurer measurer)
 {
-    public const int DefaultPageLimit = 2000;
+    public const int DefaultPageLimit = FixedPlacement.MaxPageCount;
 
     public PaginatedLayoutResult Arrange(ProjectSnapshot snapshot, PaperSize paper, int pageLimit = DefaultPageLimit)
     {
@@ -102,8 +102,12 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
             var flowY = y;
             if (fixedPosition is not null)
             {
-                // Existing fixed coordinates refer to page one; no implicit migration.
-                (lines, commands) = pages[0];
+                // Fixed overlays are absolute page anchors, independent of flow.
+                if (fixedPosition.PageIndex >= pageLimit)
+                    return Fail("自由配置先がページ数の上限を超えています。");
+                while (pages.Count <= fixedPosition.PageIndex)
+                    pages.Add((ImmutableArray.CreateBuilder<DrawLine>(), ImmutableArray.CreateBuilder<DrawCommand>()));
+                (lines, commands) = pages[fixedPosition.PageIndex];
                 if (fixedPosition.X + fixedPosition.Width > printableWidth + 0.00001 ||
                     fixedPosition.Y >= paper.Height - 2 * paper.Margin)
                     return Fail("自由配置パーツが印刷可能範囲外にあります。");

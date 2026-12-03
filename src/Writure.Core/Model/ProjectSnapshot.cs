@@ -7,13 +7,15 @@ namespace Writure.Core.Model;
 
 public enum PartKind { Body = 0, Heading = 1 }
 
-// Fixed coordinates are points relative to the printable area's upper-left corner.
-public sealed record FixedPlacement(double X, double Y, double Width)
+// Fixed coordinates are relative to a physical page's printable upper-left corner.
+// The zero-based page index defaults to page one for legacy projects.
+public sealed record FixedPlacement(double X, double Y, double Width, int PageIndex = 0)
 {
+    public const int MaxPageCount = 2000;
     public void Validate()
     {
         if (!double.IsFinite(X) || !double.IsFinite(Y) || !double.IsFinite(Width) ||
-            X < 0 || Y < 0 || Width <= 0 || X > 10000 || Y > 10000 || Width > 10000)
+            X < 0 || Y < 0 || Width <= 0 || X > 10000 || Y > 10000 || Width > 10000 || PageIndex < 0 || PageIndex >= MaxPageCount)
             throw new InvalidDataException("Invalid fixed placement.");
     }
 }
