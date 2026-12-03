@@ -31,6 +31,8 @@ internal sealed class PageInspector : Border, IDisposable
     private Guid? _selected;
     private int _page;
     private bool _disposed;
+    private readonly LayoutRefreshGate _gate = new();
+    private long? _renderedVersion;
 
     public PageInspector(IImageAssets assets, Action<Guid> jump)
     {
@@ -38,7 +40,7 @@ internal sealed class PageInspector : Border, IDisposable
         IsVisible = false; Padding = new Thickness(8);
         BorderThickness = new Thickness(1); BorderBrush = Brushes.Gray;
         var refresh = new Button { Content = "再組版" };
-        refresh.Click += (_, _) => { _timer.Stop(); Refresh(); };
+        refresh.Click += async (_, _) => { _timer.Stop(); _gate.Invalidate(); DisableNavigation(); await RefreshAsync(); };
         _previous.Click += (_, _) => ShowPage(_page - 1);
         _next.Click += (_, _) => ShowPage(_page + 1);
         var nav = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -50,7 +52,7 @@ internal sealed class PageInspector : Border, IDisposable
         body.Children.Add(new TextBlock { Text = "このページのパーツ（クリックで編集へ）", TextWrapping = TextWrapping.Wrap });
         body.Children.Add(_links);
         Child = new ScrollViewer { Content = body };
-        _timer.Tick += (_, _) => { _timer.Stop(); Refresh(); };
+        _timer.Tick += async (_, _) => { _timer.Stop(); await RefreshAsync(); };
     }
 
     public void SetOpen(bool open, ProjectSnapshot snapshot, Guid? selected)
@@ -60,6 +62,7 @@ internal sealed class PageInspector : Border, IDisposable
         if (!open)
         {
             _timer.Stop();
+            _gate.Invalidate();
             ReleasePublication();
             _pending = null;
             _status.Text = "";
@@ -76,6 +79,7 @@ internal sealed class PageInspector : Border, IDisposable
         _pending = snapshot; _selected = selected;
         if (changed)
         {
+            _gate.Invalidate();
             _status.Text = "再組版待ち（表示中のページは旧版の場合があります）";
             DisableNavigation();
             _timer.Stop(); _timer.Start();
@@ -92,33 +96,60 @@ internal sealed class PageInspector : Border, IDisposable
         Observe(snapshot, selected);
     }
 
-    private bool IsCurrent => _pending is not null && _rendered?.Revision == _pending.Revision;
+    private bool IsCurrent => _pending is not null && _rendered?.Revision == _pending.Revision &&
+        _renderedVersion is long version && _gate.IsLatest(version);
 
-    private void Refresh()
+    private async Task RefreshAsync()
     {
         if (_disposed || !IsVisible || _pending is not { } snapshot) return;
+        if (_gate.Request() is not long version) return;
+        var selected = _selected;
+        var preferred = _page;
         PreparedPublication? candidate = null;
         Bitmap? candidateBitmap = null;
         try
         {
-            candidate = PreparedPublication.Create(snapshot, _assets);
-            var index = new PagePartIndex(candidate.Pages);
-            var page = index.PageForSelection(_selected, _page);
-            using (var source = new MemoryStream(candidate.RenderPreview(page)))
-                candidateBitmap = new Bitmap(source);
+            _status.Text = "再組版中（編集を続けられます）";
+            DisableNavigation();
+            // All heavy measurement and initial PNG encoding run on one worker.
+            // It reads only immutable assets; no GUI objects are touched here.
+            var result = await Task.Run(() =>
+            {
+                var prepared = PreparedPublication.Create(snapshot, _assets);
+                try
+                {
+                    var index = new PagePartIndex(prepared.Pages);
+                    var page = index.PageForSelection(selected, preferred);
+                    return (Publication: prepared, Index: index, Page: page, Png: prepared.RenderPreview(page));
+                }
+                catch { prepared.Dispose(); throw; }
+            });
+            candidate = result.Publication;
+            if (_disposed || !IsVisible || !_gate.IsLatest(version)) return;
+            using (var source = new MemoryStream(result.Png)) candidateBitmap = new Bitmap(source);
             ReleasePublication();
             _publication = candidate; candidate = null;
             _bitmap = candidateBitmap; candidateBitmap = null;
             _image.Source = _bitmap;
-            _rendered = snapshot; _index = index; _page = page;
+            _rendered = snapshot; _renderedVersion = version; _index = result.Index; _page = result.Page;
             UpdateNavigation();
+            // Selection may have changed while the immutable snapshot was measured.
+            ShowPage(result.Index.PageForSelection(_selected, _page));
         }
         catch (Exception ex)
         {
-            _status.Text = "組版できません（編集・保存は継続できます）: " + ex.Message;
-            DisableNavigation();
+            if (!_disposed && IsVisible && _gate.IsLatest(version))
+            {
+                _status.Text = "組版できません（編集・保存は継続できます）: " + ex.Message;
+                DisableNavigation();
+            }
         }
-        finally { candidateBitmap?.Dispose(); candidate?.Dispose(); }
+        finally
+        {
+            candidateBitmap?.Dispose(); candidate?.Dispose();
+            if (_gate.Finish() && !_disposed && IsVisible)
+                await RefreshAsync();
+        }
     }
 
     private void ShowPage(int page)
@@ -173,7 +204,7 @@ internal sealed class PageInspector : Border, IDisposable
         _image.Source = null;
         _bitmap?.Dispose(); _bitmap = null;
         _publication?.Dispose(); _publication = null;
-        _rendered = null; _index = null;
+        _rendered = null; _renderedVersion = null; _index = null;
         _pageLabel.Text = "";
         DisableNavigation();
     }
@@ -181,7 +212,7 @@ internal sealed class PageInspector : Border, IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true; _timer.Stop();
+        _disposed = true; _timer.Stop(); _gate.Invalidate();
         ReleasePublication(); _pending = null;
     }
 }

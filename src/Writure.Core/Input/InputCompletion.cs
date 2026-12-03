@@ -49,6 +49,12 @@ public static class InputCompletion
             .Take(12).ToImmutableArray();
     }
 
+    // Explicit keyboard completion must not replace a prefix while a user
+    // is editing its middle or has an active selection.
+    public static ImmutableArray<InputCandidate> SuggestAtCaret(DocumentPart part, ProjectSnapshot snapshot,
+        int caret, int selectionStart, int selectionEnd) =>
+        caret == part.Text.Length && selectionStart == selectionEnd ? Suggest(part, snapshot) : [];
+
     public static DocumentPart Apply(DocumentPart part, InputCandidate candidate, ProjectSnapshot snapshot)
     {
         if (!Suggest(part, snapshot).Contains(candidate))

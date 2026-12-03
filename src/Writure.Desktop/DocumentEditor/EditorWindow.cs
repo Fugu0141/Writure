@@ -26,6 +26,9 @@ public sealed class EditorWindow : Window
     private readonly RecoveryController _recovery;
     private readonly TextBlock _recoveryStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly WrapPanel _suggestions = new() { IsVisible = false };
+    private Guid? _completionPart;
+    private ImmutableArray<InputCandidate> _completionCandidates = [];
+    private int _completionIndex;
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private const double DipPerPoint = 96.0 / 72;
     private const double GapHeight = 24;
@@ -781,7 +784,14 @@ public sealed class EditorWindow : Window
             if (e.Key == Key.Escape) { CancelDrag(); e.Handled = true; }
             return;
         }
-        // Ordinary Enter/Delete/Tab and IME navigation remain native text input.
+        // Only explicit modified shortcuts are intercepted. Ordinary arrows,
+        // Enter, Tab and IME navigation remain native text input.
+        if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Alt) &&
+            e.Key is Key.Up or Key.Down or Key.Enter)
+        {
+            e.Handled = HandleCompletionKey(e.Key);
+            return;
+        }
         if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
         if (e.Key == Key.S) Save();
         else if (e.Key == Key.Z) History(e.KeyModifiers.HasFlag(KeyModifiers.Shift));
@@ -790,22 +800,62 @@ public sealed class EditorWindow : Window
         e.Handled = true;
     }
 
+    private bool HandleCompletionKey(Key key)
+    {
+        if (_selected is not Guid id || !_inputs.TryGetValue(id, out var input) || !input.IsFocused ||
+            _session.Snapshot.Parts.FirstOrDefault(p => p.Id == id) is not { } part ||
+            input.Text != part.Text) return false;
+        var candidates = InputCompletion.SuggestAtCaret(part, _session.Snapshot, input.CaretIndex,
+            input.SelectionStart, input.SelectionEnd);
+        if (candidates.IsEmpty) return false;
+        if (_completionPart != id || !_completionCandidates.SequenceEqual(candidates))
+        {
+            _completionPart = id; _completionCandidates = candidates; _completionIndex = 0;
+        }
+        if (key == Key.Enter) ApplyCompletion(id, candidates[_completionIndex]);
+        else
+        {
+            _completionIndex = (_completionIndex + (key == Key.Down ? 1 : -1) + candidates.Length) % candidates.Length;
+            RefreshInputSuggestions();
+        }
+        return true;
+    }
+
+    private void ApplyCompletion(Guid id, InputCandidate candidate) => RunCommand(() =>
+    {
+        if (_selected != id) throw new InvalidOperationException("選択中のパーツが変わりました。");
+        _session.ApplyInputCandidate(id, candidate);
+        RenderParts(id);
+    });
+
     private void RefreshInputSuggestions()
     {
         _suggestions.Children.Clear();
         _suggestions.IsVisible = false;
         if (_selected is not Guid id ||
-            _session.Snapshot.Parts.FirstOrDefault(p => p.Id == id) is not { } part) return;
+            _session.Snapshot.Parts.FirstOrDefault(p => p.Id == id) is not { } part)
+        {
+            _completionPart = null; _completionCandidates = []; _completionIndex = 0;
+            return;
+        }
         var candidates = InputCompletion.Suggest(part, _session.Snapshot);
+        if (_completionPart != id || !_completionCandidates.SequenceEqual(candidates))
+        {
+            _completionPart = id; _completionCandidates = candidates; _completionIndex = 0;
+        }
         if (candidates.IsEmpty) return;
-        _suggestions.Children.Add(new TextBlock { Text = "入力候補:", VerticalAlignment = VerticalAlignment.Center });
-        foreach (var candidate in candidates)
-            AddButton(_suggestions, candidate.Label, () => RunCommand(() =>
+        _suggestions.Children.Add(new TextBlock { Text = "入力候補 (Ctrl+Alt+↑↓ / Enter):", VerticalAlignment = VerticalAlignment.Center });
+        for (var i = 0; i < candidates.Length; i++)
+        {
+            var candidate = candidates[i];
+            var button = new Button
             {
-                if (_selected != id) throw new InvalidOperationException("選択中のパーツが変わりました。");
-                _session.ApplyInputCandidate(id, candidate);
-                RenderParts(id);
-            }));
+                Content = (i == _completionIndex ? "● " : "") + candidate.Label,
+                Margin = new Thickness(0, 0, 4, 4)
+            };
+            button.Click += (_, _) => ApplyCompletion(id, candidate);
+            _suggestions.Children.Add(button);
+        }
         _suggestions.IsVisible = true;
     }
 

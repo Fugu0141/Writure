@@ -76,6 +76,23 @@ public sealed class InputCompletionTests
     }
 
     [Fact]
+    public void ExplicitKeyboardCompletionRequiresEndCaretAndNoSelection()
+    {
+        var s = new DocumentSession(ProjectSnapshot.Create("Book"));
+        s.RegisterTemplate(Definition());
+        var id = s.Snapshot.Parts[0].Id;
+        s.ReplacePartText(id, "@No");
+        var part = s.Snapshot.Parts[0];
+        Assert.Empty(InputCompletion.SuggestAtCaret(part, s.Snapshot, 1, 1, 1));
+        Assert.Empty(InputCompletion.SuggestAtCaret(part, s.Snapshot, 3, 1, 3));
+        var candidate = Assert.Single(InputCompletion.SuggestAtCaret(part, s.Snapshot, 3, 3, 3));
+        s.ApplyInputCandidate(id, candidate);
+        Assert.NotNull(s.Snapshot.Parts[0].Template);
+        Assert.True(s.Undo());
+        Assert.Equal("@No", s.Snapshot.Parts[0].Text);
+    }
+
+    [Fact]
     public void NoSuggestionsForOrdinaryTextOrFixedBodies()
     {
         var snapshot = ProjectSnapshot.Create("Book");
