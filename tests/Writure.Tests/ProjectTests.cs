@@ -73,7 +73,7 @@ public sealed class ProjectTests : IDisposable
     {
         using var project = _store.Create(_temp, "Book");
         var original = File.ReadAllText(project.EntryPath);
-        File.WriteAllText(project.EntryPath, original.Replace("\"formatVersion\": 7", "\"formatVersion\": 99"));
+        File.WriteAllText(project.EntryPath, original.Replace("\"formatVersion\": 8", "\"formatVersion\": 99"));
         Assert.Throws<InvalidDataException>(() => project.Save(project.Snapshot with { Parts = [project.Snapshot.Parts[0] with { Text = "new" }], Revision = 1 }));
         Assert.Contains("99", File.ReadAllText(project.EntryPath));
         Assert.Equal("", project.Snapshot.Parts[0].Text);
@@ -142,7 +142,7 @@ public sealed class ProjectTests : IDisposable
         using var reopened = _store.Open(entry);
         Assert.Equal(oldText, reopened.Snapshot.Parts[0].Text);
         Assert.Equal(id, reopened.Snapshot.Parts[0].Id);
-        Assert.Contains("\"formatVersion\": 7", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 8", File.ReadAllText(entry));
         Assert.Equal(oldBytes, File.ReadAllText(oldDocument));
     }
 
@@ -201,7 +201,7 @@ public sealed class ProjectTests : IDisposable
         using var project = _store.Open(entry);
         Assert.Equal(new DocumentPart(partId, PartKind.Heading, "旧見出し"), project.Snapshot.Parts[0]);
         project.Save(project.Snapshot);
-        Assert.Contains("\"formatVersion\": 7", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 8", File.ReadAllText(entry));
         Assert.True(File.Exists(Path.Combine(documents, "document.json")));
     }
 
@@ -259,8 +259,30 @@ public sealed class ProjectTests : IDisposable
         }
         using var reopened = _store.Open(entry);
         Assert.Equal(partId, reopened.Snapshot.Parts[0].Id);
-        Assert.Contains("\"formatVersion\": 7", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 8", File.ReadAllText(entry));
         Assert.Equal(bytes, File.ReadAllText(original));
+    }
+
+    [Fact]
+    public void FieldSettingsRoundTripWithoutEnteringDocumentText()
+    {
+        string entry;
+        using (var project = _store.Create(_temp, "Fields"))
+        {
+            entry = project.EntryPath;
+            var s = new DocumentSession(project.Snapshot);
+            var element = new Writure.Core.Templates.TemplateElement(Guid.NewGuid(), Writure.Core.Templates.ElementKind.Text,
+                0, 0, 100, 30, 0xff000000, "", "body", Placeholder: "入力してください", IsDefaultInput: true);
+            var definition = new Writure.Core.Templates.TemplateDefinition(Guid.NewGuid(), 1, "Note", 100, 30, [element]);
+            s.RegisterTemplate(definition);
+            s.InsertTemplate(null, definition.Reference);
+            project.Save(s.Snapshot);
+        }
+        using var reopened = _store.Open(entry);
+        var field = reopened.Snapshot.Definitions.Single().DefaultInput()!;
+        Assert.Equal("入力してください", field.Placeholder);
+        Assert.True(field.IsDefaultInput);
+        Assert.Equal("", reopened.Snapshot.Parts[0].FieldValues!.Value[0].Text);
     }
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);

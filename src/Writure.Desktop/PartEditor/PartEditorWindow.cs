@@ -46,6 +46,8 @@ internal sealed class PartEditorWindow : Window
     private readonly TextBox _color = new() { Text = "#222222" };
     private readonly TextBox _text = new() { Text = "", AcceptsReturn = true, Height = 64 };
     private readonly TextBox _field = new() { Watermark = "空欄なら固定文字" };
+    private readonly TextBox _placeholder = new() { Watermark = "文字を入力（未指定時）" };
+    private readonly CheckBox _defaultInput = new() { Content = "既定入力欄（短縮入力・初期フォーカス）" };
     private readonly TextBox _size = new() { Text = "12" };
     private readonly CheckBox _bold = new() { Content = "太字" };
     private readonly ComboBox _sizing = new()
@@ -88,6 +90,9 @@ internal sealed class PartEditorWindow : Window
         AddField(form, "色 (#RRGGBB)", _color);
         AddField(form, "固定文字 / 入力欄の初期値", _text);
         AddField(form, "入力欄名", _field);
+        AddField(form, "プレースホルダー（編集専用）", _placeholder);
+        form.Children.Add(_defaultInput);
+        _defaultInput.Click += (_, _) => LiveUpdate();
         AddField(form, "文字サイズ (pt)", _size);
         form.Children.Add(_fontSlider);
         form.Children.Add(_bold);
@@ -95,7 +100,7 @@ internal sealed class PartEditorWindow : Window
         AddSliderField(form, "最小文字サイズ (pt・自動縮小時)", _minimumFont);
         AddSliderField(form, "最大幅 (pt・自由幅時)", _maximumWidth);
         _sizing.SelectionChanged += (_, _) => LiveUpdate();
-        foreach (var box in new[] { _name, _width, _height, _x, _y, _w, _h, _color, _text, _field, _size, _minimumFont, _maximumWidth })
+        foreach (var box in new[] { _name, _width, _height, _x, _y, _w, _h, _color, _text, _field, _placeholder, _size, _minimumFont, _maximumWidth })
             box.TextChanged += (_, _) => LiveUpdate();
         _bold.Click += (_, _) => LiveUpdate();
         _kind.SelectionChanged += (_, _) => LiveUpdate();
@@ -251,10 +256,18 @@ internal sealed class PartEditorWindow : Window
             kind == ElementKind.Text ? field : null, kind == ElementKind.Text ? Number(_size) : 12,
             kind == ElementKind.Text && _bold.IsChecked == true, previous.ImageId,
             sizing, sizing == TextSizing.ShrinkToFit ? Number(_minimumFont) : 6,
-            sizing == TextSizing.FreeWidth ? Number(_maximumWidth) : null);
+            sizing == TextSizing.FreeWidth ? Number(_maximumWidth) : null,
+            kind == ElementKind.Text && field is not null && !string.IsNullOrEmpty(_placeholder.Text)
+                ? _placeholder.Text : null,
+            kind == ElementKind.Text && field is not null && _defaultInput.IsChecked == true);
         // Validate the whole candidate before mutating the draft, including duplicate field names.
-        (Build() with { Elements = _elements.ToImmutableArray().SetItem(index, candidate) }).Validate();
-        _elements[index] = candidate;
+        var elements = _elements.ToImmutableArray().SetItem(index, candidate);
+        // Selecting a default explicitly replaces the old default, without touching values.
+        if (candidate.IsDefaultInput)
+            elements = elements.Select(e => e.Id == candidate.Id ? e : e with { IsDefaultInput = false }).ToImmutableArray();
+        (Build() with { Elements = elements }).Validate();
+        _elements.Clear();
+        _elements.AddRange(elements);
     }
 
     private void RefreshList(int selection)
@@ -277,6 +290,8 @@ internal sealed class PartEditorWindow : Window
             _kind.IsEnabled = e.Kind != ElementKind.Image;
             _x.Text = N(e.X); _y.Text = N(e.Y); _w.Text = N(e.Width); _h.Text = N(e.Height);
             _color.Text = $"#{e.Color & 0xffffff:X6}"; _text.Text = e.Text; _field.Text = e.FieldName ?? "";
+            _placeholder.Text = e.Placeholder ?? ""; _defaultInput.IsChecked = e.IsDefaultInput;
+            _placeholder.IsEnabled = e.IsField; _defaultInput.IsEnabled = e.IsField;
             _size.Text = N(e.FontSize); _fontSlider.Value = e.FontSize; _bold.IsChecked = e.Bold;
             _sizing.SelectedIndex = (int)e.Sizing;
             _sizing.IsEnabled = e.Kind == ElementKind.Text;
@@ -339,6 +354,15 @@ internal sealed class PartEditorWindow : Window
             try { if (double.TryParse(_size.Text, CultureInfo.InvariantCulture, out var value) &&
                 double.IsFinite(value) && value >= 6 && value <= 72) _fontSlider.Value = value; }
             finally { _loading = false; }
+            var selected = _list.SelectedIndex;
+            var isField = selected >= 0 && selected < _elements.Count && _elements[selected].IsField;
+            _placeholder.IsEnabled = isField; _defaultInput.IsEnabled = isField;
+            if (!isField)
+            {
+                _loading = true;
+                try { _placeholder.Text = ""; _defaultInput.IsChecked = false; }
+                finally { _loading = false; }
+            }
             DrawPreview();
             _status.Text = "";
         }

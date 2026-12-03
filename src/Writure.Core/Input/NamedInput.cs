@@ -49,11 +49,9 @@ public static class NamedInput
         }
         else if (shortText.Length != 0)
         {
-            // Until a default-field setting exists, only single-field templates
-            // have an unambiguous shorthand. Never guess among several fields.
-            if (elements.Length != 1)
-                throw new InvalidDataException("短縮入力には入力欄が1つのパーツを使用してください。複数欄は名前を指定します。");
-            values.Add(elements[0].Id, Decode(shortText));
+            var target = definition.DefaultInput() ??
+                throw new InvalidDataException("短縮入力には既定入力欄が必要です。名前付き入力も利用できます。");
+            values.Add(target.Id, Decode(shortText));
         }
         var part = source with { Text = "", Template = definition.Reference,
             FieldValues = fields.Select(f => values.TryGetValue(f.ElementId, out var value)

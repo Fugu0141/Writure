@@ -22,6 +22,7 @@ public sealed class EditorWindow : Window
     private readonly IProjectLease _lease;
     private readonly TemplateImageCache _imageCache;
     private readonly DocumentSession _session;
+    private readonly WrapPanel _suggestions = new() { IsVisible = false };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private const double DipPerPoint = 96.0 / 72;
     private const double GapHeight = 24;
@@ -119,7 +120,9 @@ public sealed class EditorWindow : Window
         var root = new Grid { Margin = new Thickness(12), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         root.Children.Add(toolbar);
         Grid.SetRow(scroll, 1); root.Children.Add(scroll);
-        Grid.SetRow(_status, 2); root.Children.Add(_status);
+        var footer = new StackPanel { Spacing = 4 };
+        footer.Children.Add(_suggestions); footer.Children.Add(_status);
+        Grid.SetRow(footer, 2); root.Children.Add(footer);
         Content = root;
 
         AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
@@ -218,8 +221,12 @@ public sealed class EditorWindow : Window
             Select(target);
             if (restoreFocus)
             {
-                var targetInput = _inputs.GetValueOrDefault(target) ??
-                    _fieldInputs.FirstOrDefault(p => p.Key.PartId == target).Value;
+                var targetInput = _inputs.GetValueOrDefault(target);
+                var part = _session.Snapshot.Parts.First(p => p.Id == target);
+                if (part.Template is { } reference &&
+                    _session.Snapshot.GetTemplate(reference).DefaultInput() is { } defaultField)
+                    targetInput ??= _fieldInputs.GetValueOrDefault((target, defaultField.Id));
+                targetInput ??= _fieldInputs.FirstOrDefault(p => p.Key.PartId == target).Value;
                 if (targetInput is not null)
                 {
                     targetInput.Focus();
@@ -437,6 +444,7 @@ public sealed class EditorWindow : Window
     {
         if (!_rows.ContainsKey(id)) return;
         _selected = id;
+        if (!_rendering) RefreshInputSuggestions();
         foreach (var row in _rows)
             if (row.Value.Children[0] is Border handle)
                 handle.Background = row.Key == id ? Brushes.LightSteelBlue : Brushes.Gainsboro;
@@ -449,7 +457,7 @@ public sealed class EditorWindow : Window
         var key = (part.Id, element.Id);
         var box = new TextBox
         {
-            Text = definition.ResolveText(element, part), Watermark = element.FieldName,
+            Text = definition.ResolveText(element, part), Watermark = element.Placeholder ?? "文字を入力",
             AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontSize = element.FontSize * DipPerPoint,
             Foreground = TemplateCanvas.Brush(element.Color), Background = Brushes.Transparent,
             FontWeight = element.Bold ? FontWeight.Bold : FontWeight.Normal,
@@ -637,11 +645,31 @@ public sealed class EditorWindow : Window
         e.Handled = true;
     }
 
+    private void RefreshInputSuggestions()
+    {
+        _suggestions.Children.Clear();
+        _suggestions.IsVisible = false;
+        if (_selected is not Guid id ||
+            _session.Snapshot.Parts.FirstOrDefault(p => p.Id == id) is not { } part) return;
+        var candidates = InputCompletion.Suggest(part, _session.Snapshot);
+        if (candidates.IsEmpty) return;
+        _suggestions.Children.Add(new TextBlock { Text = "入力候補:", VerticalAlignment = VerticalAlignment.Center });
+        foreach (var candidate in candidates)
+            AddButton(_suggestions, candidate.Label, () => RunCommand(() =>
+            {
+                if (_selected != id) throw new InvalidOperationException("選択中のパーツが変わりました。");
+                _session.ApplyInputCandidate(id, candidate);
+                RenderParts(id);
+            }));
+        _suggestions.IsVisible = true;
+    }
+
     private void UpdateState()
     {
         Title = _session.Snapshot.Name + (_session.IsDirty ? " *" : "") + " — Writure";
         _undo.IsEnabled = _session.CanUndo;
         _redo.IsEnabled = _session.CanRedo;
+        RefreshInputSuggestions();
     }
 
     private bool _previewOpen;

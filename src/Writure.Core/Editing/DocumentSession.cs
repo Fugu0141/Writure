@@ -54,6 +54,13 @@ public sealed class DocumentSession
         return next;
     }
 
+    public void ApplyInputCandidate(Guid id, InputCandidate candidate)
+    {
+        var index = IndexOf(id);
+        var next = InputCompletion.Apply(Snapshot.Parts[index], candidate, Snapshot);
+        Apply(Snapshot.Parts.SetItem(index, next));
+    }
+
     public void SetInputRule(InputRule rule, bool replaceExisting = false) =>
         ReplaceInputRules(InputRules.Set(Snapshot, rule, replaceExisting));
 

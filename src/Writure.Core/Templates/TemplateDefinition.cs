@@ -14,7 +14,8 @@ public sealed record FieldValue(Guid ElementId, string Text);
 public sealed record TemplateElement(Guid Id, ElementKind Kind, double X, double Y,
     double Width, double Height, uint Color, string Text, string? FieldName,
     double FontSize = 12, bool Bold = false, string? ImageId = null,
-    TextSizing Sizing = TextSizing.Manual, double MinimumFontSize = 6, double? MaximumWidth = null)
+    TextSizing Sizing = TextSizing.Manual, double MinimumFontSize = 6, double? MaximumWidth = null,
+    string? Placeholder = null, bool IsDefaultInput = false)
 {
     public bool IsField => Kind == ElementKind.Text && FieldName is not null;
 
@@ -36,6 +37,9 @@ public sealed record TemplateElement(Guid Id, ElementKind Kind, double X, double
             throw new InvalidDataException("文字の自動サイズ設定が不正です。");
         if (FieldName is not null && (Kind != ElementKind.Text || !ValidName(FieldName)))
             throw new InvalidDataException("入力欄名が不正です。");
+        if ((!IsField && (Placeholder is not null || IsDefaultInput)) ||
+            (Placeholder is { } hint && (hint.Length > 200 || hint.Any(char.IsControl))))
+            throw new InvalidDataException("プレースホルダーまたは既定入力欄の設定が不正です。");
         if (Kind != ElementKind.Text && Text.Length != 0)
             throw new InvalidDataException("文字以外の要素に文字は設定できません。");
         if (Kind == ElementKind.Image ? !ImageAssetId.IsValid(ImageId) : ImageId is not null)
@@ -60,12 +64,15 @@ public sealed record TemplateDefinition(Guid Id, int Version, string Name,
             Elements.IsDefaultOrEmpty || Elements.Length > 128)
             throw new InvalidDataException("パーツ定義の名前・ルート寸法・要素数が不正です。");
         var ids = new HashSet<Guid>();
+        var defaults = 0;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var element in Elements)
         {
             if (element is null || !ids.Add(element.Id))
                 throw new InvalidDataException("要素IDが重複しています。");
             element.Validate(Width, Height);
+            if (element.IsDefaultInput && ++defaults > 1)
+                throw new InvalidDataException("既定入力欄は1つまでです。");
             if (element.IsField && !names.Add(element.FieldName!))
                 throw new InvalidDataException("入力欄名が重複しています。");
         }
@@ -74,6 +81,14 @@ public sealed record TemplateDefinition(Guid Id, int Version, string Name,
     public bool ContentEquals(TemplateDefinition other) =>
         Id == other.Id && Version == other.Version && Name == other.Name &&
         Width == other.Width && Height == other.Height && Elements.SequenceEqual(other.Elements);
+
+    // A single field remains an implicit default for old definitions.
+    public TemplateElement? DefaultInput()
+    {
+        var fields = Elements.Where(e => e.IsField).ToArray();
+        return fields.FirstOrDefault(e => e.IsDefaultInput) ??
+            (fields.Length == 1 ? fields[0] : null);
+    }
 
     public ImmutableArray<FieldValue> DefaultFields() => Elements.Where(e => e.IsField)
         .Select(e => new FieldValue(e.Id, e.Text)).ToImmutableArray();
