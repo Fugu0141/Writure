@@ -20,8 +20,10 @@ internal sealed class PageEditOverlay : Border
     private TextStyle? _style;
     public PageEditDraft Draft { get; }
     public string Text => _input.Text ?? "";
+    public int SourceCaret => checked(Draft.RangeStart + Math.Clamp(_input.CaretIndex, 0, Text.Length));
     public double AnchorY { get; }
-    public PageEditOverlay(PageEditDraft draft, double anchorY, Action<PageEditOverlay> changed, Action<PageEditOverlay> finish, Action<PageEditOverlay> restore, Action<PageEditOverlay> discardPending)
+    public PageEditOverlay(PageEditDraft draft, double anchorY, Action<PageEditOverlay> changed, Action<PageEditOverlay> finish, Action<PageEditOverlay> restore, Action<PageEditOverlay> discardPending,
+        Action<PageEditOverlay, int> navigate)
     {
         Draft = draft; AnchorY = anchorY;
         Background = Brushes.White; BorderBrush = Brushes.SteelBlue;
@@ -43,13 +45,21 @@ internal sealed class PageEditOverlay : Border
         stack.Children.Add(_input);
         var actions = new WrapPanel();
         var ok = new Button { Content = "編集終了" };
-        var discard = new Button { Content = "開始時の内容に戻す" };
+        var discard = new Button { Content = "この編集の開始時に戻す" };
         var drop = new Button { Content = "未反映入力を破棄して終了", IsVisible = false };
         _input.TextChanged += (_, _) => changed(this);
         ok.Click += (_, _) => finish(this);
         discard.Click += (_, _) => restore(this);
         drop.Click += (_, _) => discardPending(this);
-        actions.Children.Add(ok); actions.Children.Add(discard); actions.Children.Add(drop); stack.Children.Add(actions);
+        actions.Children.Add(ok); actions.Children.Add(discard); actions.Children.Add(drop);
+        var previous = new Button { Content = "前の断片" };
+        var next = new Button { Content = "次の断片" };
+        var caret = new Button { Content = "カーソルのページ" };
+        previous.Click += (_, _) => navigate(this, -1);
+        next.Click += (_, _) => navigate(this, 1);
+        caret.Click += (_, _) => navigate(this, 0);
+        actions.Children.Add(previous); actions.Children.Add(next); actions.Children.Add(caret);
+        stack.Children.Add(actions);
         _discardPending = drop;
         _status.Foreground = Brushes.DarkRed;
         stack.Children.Add(_status);
@@ -89,6 +99,7 @@ internal sealed class PageEditOverlay : Border
         _input.CaretIndex = Draft.InitialCaret;
     }
 
+    public void Notice(string message) => _status.Text = message;
     public void Report(string error) { _status.Text = error; _discardPending.IsVisible = true; }
     public void Accepted() { _status.Text = "文書に反映済み（保存は別途必要）"; _discardPending.IsVisible = false; }
 }

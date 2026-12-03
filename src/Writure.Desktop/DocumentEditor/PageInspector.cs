@@ -237,7 +237,7 @@ internal sealed class PageInspector : Border, IDisposable
     {
         var region = _wholeField.IsChecked == true ? null : _publication?.InputRegion(_page, target.PartId, target.FieldId);
         var draft = _beginEdit(snapshot, target, region);
-        var overlay = new PageEditOverlay(draft, y, ChangeOverlay, FinishOverlay, RestoreOverlay, DiscardPendingOverlay);
+        var overlay = CreateOverlay(draft, y);
         _timer.Stop();
         _gate.Invalidate(); // A late result must not replace the frozen page.
         _overlay = overlay;
@@ -248,7 +248,73 @@ internal sealed class PageInspector : Border, IDisposable
         _status.Text = draft.IsPageRange ? "紙面編集：開始ページの範囲を保持して逐次反映します。" :
             "紙面編集：入力欄全体を編集します（範囲指定なし、または安全に分割できない境界）。";
         UpdateOverlayRegion();
+        _timer.Start(); // Make even an unchanged edit ready for navigation.
         Dispatcher.UIThread.Post(() => { if (_overlay == overlay) overlay.FocusAtSource(); });
+    }
+
+    private PageEditOverlay CreateOverlay(PageEditDraft draft, double y) =>
+        new(draft, y, ChangeOverlay, FinishOverlay, RestoreOverlay, DiscardPendingOverlay, NavigateOverlay);
+
+    private void NavigateOverlay(PageEditOverlay overlay, int direction)
+    {
+        if (_overlay != overlay) return;
+        Bitmap? replacement = null;
+        try
+        {
+            // Explicit button action: flush native text before computing offsets.
+            // No automatic plain-arrow/Enter interception during IME composition.
+            _applyEdit(overlay.Draft, overlay.Text);
+            if (!IsCurrent || _publication is null || _rendered is not { } snapshot ||
+                !ReferenceEquals(snapshot, overlay.Draft.CurrentSnapshot))
+            {
+                _timer.Stop(); _timer.Start();
+                overlay.Notice("最新の再組版後にもう一度移動してください。入力は保持しています。");
+                return;
+            }
+            var source = overlay.Draft.Target;
+            var destination = direction == 0
+                ? PageFragmentNavigation.AtCaret(_publication.Pages, source.PartId, source.FieldId, overlay.SourceCaret, _page)
+                : PageFragmentNavigation.Adjacent(_publication.Pages, source.PartId, source.FieldId, _page, direction < 0);
+            if (destination is null)
+            {
+                overlay.Notice("同じ入力欄に移動先の断片がありません。");
+                return;
+            }
+            var page = destination.PageIndex;
+            var region = _wholeField.IsChecked == true ? null :
+                _publication.InputRegion(page, source.PartId, source.FieldId);
+            // Create from the exact accepted snapshot; the normal begin callback
+            // cannot run while the continuous editor is intentionally locked.
+            var draft = new PageEditDraft(snapshot, destination.Text, region);
+            if (page == _page && draft.RangeStart == overlay.Draft.RangeStart &&
+                draft.CurrentEditableText == overlay.Draft.CurrentEditableText)
+            {
+                overlay.Notice("現在の編集範囲にカーソルがあります。");
+                return;
+            }
+            var next = CreateOverlay(draft, _pageSurface.Bounds.Height / 2);
+            using (var png = new MemoryStream(_publication.RenderPreview(page))) replacement = new Bitmap(png);
+
+            // Prepare all fallible model/rendering work before changing the UI.
+            // The old text has already been accepted; the new editor starts a
+            // separate restore scope while retaining global document history.
+            _editLayer.Children.Add(next);
+            _overlay = next;
+            _editLayer.Children.Remove(overlay);
+            var old = _bitmap;
+            _bitmap = replacement; replacement = null;
+            _image.Source = _bitmap; old?.Dispose();
+            _page = page;
+            _pageLabel.Text = $"{_page + 1} / {_publication.Pages.Length}";
+            _status.Text = "同じ論理入力欄の別の編集範囲へ移動しました。";
+            UpdateOverlayRegion();
+            Dispatcher.UIThread.Post(() => { if (_overlay == next) next.FocusAtSource(); });
+        }
+        catch (Exception ex)
+        {
+            if (_overlay is { } active) active.Report("移動できません: " + ex.Message);
+        }
+        finally { replacement?.Dispose(); }
     }
 
     private void UpdateOverlayRegion()

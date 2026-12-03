@@ -1,4 +1,4 @@
-# Checkpoint 09h — page-local source range editing
+# Checkpoint 09i — cross-page logical input navigation
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -148,6 +148,10 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 ## Page-local source range editing (Checkpoint 09h)
 
 09g passed the three-OS desktop/test matrix and strict audit (run 47143648495). Paper editing now defaults to the source range of the selected field on the current page, with an explicit whole-field option. PageEditDraft freezes the original range, prefix and suffix; each accepted native input change replaces only that range, retaining all surrounding source verbatim. The native caret is relative to the range. The range grows/shrinks with the replacement and is not silently rebound on reflow; the overlay reports when the current physical page's range no longer matches. Restore-original and document undo preserve the same semantics. Unsafe ranges (empty, out of bounds, tab expansion boundary, split grapheme/CRLF) fall back to whole-field editing. This is conservative at tab boundaries, not a visual slice of tab expansion. Existing model conflict checks and recovery remain in place. Moving to another page still requires ending the current edit, and exact native wrapping, seamless cross-page caret navigation, page-gap input and IL remain open. Tests cover range replacement, deletion, restoration, CRLF, tabs, grapheme boundaries and template isolation. No storage change.
+
+## Cross-page logical input navigation (Checkpoint 09i)
+
+09h passed the entire CI matrix, dependency audit and Windows ZIP smoke (run 47144383265). The overlay adds explicit previous/next fragment and caret-page buttons. PageFragmentNavigation finds destinations by the latest source offsets and stable part/field IDs, skipping blank pages and unrelated fields. A move first flushes native text; stale layouts request reflow and require another click rather than using obsolete ranges. The destination draft and bitmap are prepared before replacing the old overlay; the same document session, history and recovery remain active. The destination starts a new local restore scope. Wrap boundary ties prefer the current page for caret lookup; undrawn newline offsets can use the whole-input fallback. No automatic plain-arrow/Enter interception or automatic replacement while typing; this deliberately avoids guessing IME composition state. Navigation is explicit, and the native input is recreated only on an explicit successful move. Exact physical wrapping, direct insertion and IL in paper mode, Windows IME/DPI verification and font reproducibility remain open. No schema change.
 
 ## Storage format 9 (development)
 
