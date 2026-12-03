@@ -37,6 +37,29 @@ public sealed class TemplateLayoutTests
     }
 
     [Fact]
+    public void PlaceholderDoesNotAffectPublicationGeometryOrText()
+    {
+        var t = new TemplateDefinition(Guid.NewGuid(), 1, "Note", 80, 40,
+            [new(Guid.NewGuid(), ElementKind.Text, 0, 0, 20, 20, 0xff000000, "", "body",
+                Sizing: TextSizing.WrapGrow, Placeholder: new string('X', 200), IsDefaultInput: true)]);
+        var s = new DocumentSession(ProjectSnapshot.Create("Book"));
+        s.RegisterTemplate(t); s.InsertTemplate(null, t.Reference);
+        s.ReplacePartText(s.Snapshot.Parts[1].Id, "Next");
+        var snapshot = s.Snapshot;
+        var withoutHint = snapshot with
+        {
+            TemplateDefinitions = [t with { Elements = [t.Elements[0] with { Placeholder = null }] }]
+        };
+        var layout = new SinglePageLayout(new FixedMeasurer());
+        var actual = layout.Arrange(snapshot, new(100, 100, 5));
+        var expected = layout.Arrange(withoutHint, new(100, 100, 5));
+        Assert.True(actual.IsSuccess);
+        Assert.True(expected.IsSuccess);
+        Assert.Equal(expected.Page!.Lines.ToArray(), actual.Page!.Lines.ToArray());
+        Assert.DoesNotContain(actual.Page.Lines, l => l.Text.Contains('X'));
+    }
+
+    [Fact]
     public void OverflowFailsWithoutPartialPage()
     {
         var t = new TemplateDefinition(Guid.NewGuid(), 1, "Note", 80, 40,
