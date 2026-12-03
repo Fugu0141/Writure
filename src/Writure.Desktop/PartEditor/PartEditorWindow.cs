@@ -33,6 +33,7 @@ internal sealed class PartEditorWindow : Window
     private Border? _outline;
     private Border? _resizeHandle;
     private readonly Slider _fontSlider = new() { Minimum = 6, Maximum = 72, Value = 12, TickFrequency = 1, IsSnapToTickEnabled = true };
+    private readonly Dictionary<TextBox, Slider> _dimensionSliders = new();
     private readonly TextBox _name = new() { Text = "Note" };
     private readonly TextBox _width = new() { Text = "240" };
     private readonly TextBox _height = new() { Text = "100" };
@@ -66,8 +67,8 @@ internal sealed class PartEditorWindow : Window
         Title = "パーツ制作 — Writure"; Width = 1000; Height = 760; MinWidth = 650;
         var form = new StackPanel { Spacing = 6, Margin = new Thickness(12) };
         AddField(form, "パーツ名（空白なし）", _name);
-        AddField(form, "ルート幅 (pt)", _width);
-        AddField(form, "ルート高さ (pt)", _height);
+        AddSliderField(form, "ルート幅 (pt)", _width);
+        AddSliderField(form, "ルート高さ (pt)", _height);
         form.Children.Add(new TextBlock { Text = "要素（上から描画順）" });
         form.Children.Add(_list);
         _list.SelectionChanged += (_, _) => LoadSelected();
@@ -83,7 +84,7 @@ internal sealed class PartEditorWindow : Window
         form.Children.Add(add);
         AddField(form, "種類", _kind);
         AddField(form, "X (pt)", _x); AddField(form, "Y (pt)", _y);
-        AddField(form, "幅 (pt)", _w); AddField(form, "高さ (pt)", _h);
+        AddSliderField(form, "幅 (pt)", _w); AddSliderField(form, "高さ (pt)", _h);
         AddField(form, "色 (#RRGGBB)", _color);
         AddField(form, "固定文字 / 入力欄の初期値", _text);
         AddField(form, "入力欄名", _field);
@@ -91,8 +92,8 @@ internal sealed class PartEditorWindow : Window
         form.Children.Add(_fontSlider);
         form.Children.Add(_bold);
         AddField(form, "文字のサイズ調整方式", _sizing);
-        AddField(form, "最小文字サイズ (pt・自動縮小時)", _minimumFont);
-        AddField(form, "最大幅 (pt・自由幅時)", _maximumWidth);
+        AddSliderField(form, "最小文字サイズ (pt・自動縮小時)", _minimumFont);
+        AddSliderField(form, "最大幅 (pt・自由幅時)", _maximumWidth);
         _sizing.SelectionChanged += (_, _) => LiveUpdate();
         foreach (var box in new[] { _name, _width, _height, _x, _y, _w, _h, _color, _text, _field, _size, _minimumFont, _maximumWidth })
             box.TextChanged += (_, _) => LiveUpdate();
@@ -139,6 +140,63 @@ internal sealed class PartEditorWindow : Window
     private static void AddField(Panel panel, string title, Control input)
     {
         panel.Children.Add(new TextBlock { Text = title }); panel.Children.Add(input);
+    }
+
+    private void AddSliderField(Panel panel, string title, TextBox input)
+    {
+        AddField(panel, title, input);
+        var slider = new Slider { Minimum = 0, Maximum = 720, IsEnabled = false,
+            TickFrequency = 1, IsSnapToTickEnabled = false };
+        _dimensionSliders.Add(input, slider);
+        panel.Children.Add(slider);
+        slider.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == Slider.ValueProperty && !_loading && slider.IsEnabled &&
+                _dragPointer is null && double.IsFinite(slider.Value))
+                input.Text = N(slider.Value);
+        };
+    }
+
+    // Only validated design geometry supplies bounds. Never clamp a typed value
+    // silently or move another child to make a root resize fit.
+    private void SyncDimensionSliders(TemplateDefinition definition)
+    {
+        var wasLoading = _loading;
+        _loading = true;
+        try
+        {
+            SetSlider(_width, definition.Elements.Max(e => e.X + e.Width), 480, definition.Width);
+            SetSlider(_height, definition.Elements.Max(e => e.Y + e.Height), 720, definition.Height);
+            var index = _list.SelectedIndex;
+            if (index < 0 || index >= definition.Elements.Length)
+            {
+                foreach (var box in new[] { _w, _h, _minimumFont, _maximumWidth })
+                    _dimensionSliders[box].IsEnabled = false;
+                return;
+            }
+            var element = definition.Elements[index];
+            SetSlider(_w, Math.Min(1, element.Width),
+                Math.Max(element.Width, Math.Min(definition.Width - element.X,
+                    element.MaximumWidth ?? double.MaxValue)), element.Width);
+            SetSlider(_h, Math.Min(1, element.Height),
+                Math.Max(element.Height, definition.Height - element.Y), element.Height);
+            SetSlider(_minimumFont, 6, element.FontSize, element.MinimumFontSize,
+                element.Sizing == TextSizing.ShrinkToFit);
+            SetSlider(_maximumWidth, element.Width, 480,
+                element.MaximumWidth ?? Math.Max(element.Width, 240),
+                element.Sizing == TextSizing.FreeWidth);
+        }
+        finally { _loading = wasLoading; }
+    }
+
+    private void SetSlider(TextBox input, double minimum, double maximum, double value, bool enabled = true)
+    {
+        var slider = _dimensionSliders[input];
+        slider.Minimum = 0;
+        slider.Maximum = maximum;
+        slider.Minimum = minimum;
+        slider.Value = value;
+        slider.IsEnabled = enabled && maximum > minimum;
     }
 
     private static void Button(Panel panel, string title, Action action)
@@ -194,7 +252,8 @@ internal sealed class PartEditorWindow : Window
             kind == ElementKind.Text && _bold.IsChecked == true, previous.ImageId,
             sizing, sizing == TextSizing.ShrinkToFit ? Number(_minimumFont) : 6,
             sizing == TextSizing.FreeWidth ? Number(_maximumWidth) : null);
-        candidate.Validate(Number(_width), Number(_height));
+        // Validate the whole candidate before mutating the draft, including duplicate field names.
+        (Build() with { Elements = _elements.ToImmutableArray().SetItem(index, candidate) }).Validate();
         _elements[index] = candidate;
     }
 
@@ -292,6 +351,7 @@ internal sealed class PartEditorWindow : Window
         TemplateDefinition definition;
         try { definition = Build(); definition.Validate(); }
         catch (Exception ex) { _status.Text = "設定を確認してください: " + ex.Message; return; }
+        SyncDimensionSliders(definition);
         var canvas = TemplateCanvas.Create(definition, e => e.Text, image: _imageCache.Get);
         var paper = PaperSize.A4;
         var diagnostic = TemplateCanvas.ApplySizing(canvas, definition, e => e.Text,
@@ -398,7 +458,12 @@ internal sealed class PartEditorWindow : Window
         var i = _list.SelectedIndex;
         if (i < 0) return;
         _elements.RemoveAt(i); RefreshList(Math.Min(i, _elements.Count - 1));
-        if (_elements.Count == 0) { _preview.Child = null; _canvas = null; } else Refresh();
+        if (_elements.Count == 0)
+        {
+            _preview.Child = null; _canvas = null; _sizingStatus.Text = "";
+            foreach (var slider in _dimensionSliders.Values) slider.IsEnabled = false;
+        }
+        else Refresh();
     });
 
     private void Move(int delta) => Try(() =>
