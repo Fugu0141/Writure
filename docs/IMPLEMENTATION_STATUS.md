@@ -193,6 +193,10 @@ With SpatialFlow enabled, each complete eligible root receives its own grip at i
 
 User clarified that IL is a manual layout assistant rather than a fully automatic page arrangement. Requirements v0.8 and design v0.4 explicitly require direct instance resizing in the writing surface and nearby gap/edge assistance after the user's resize, without silently changing unrelated positions or dimensions. The existing 09q shelf layout and 09r path exchange remain foundations, not sufficient completion. The next sequence is instance dimension constraints and persistence (09s), pure local candidate calculation (09t), native paper resize and live preview with atomic commit (09u), then remaining performance, pagination, editing and publishing work before combined Windows acceptance. The clarification changes documentation only; no new schema, UI or runtime functionality in this commit.
 
+## IL specification consolidation and CI repair
+
+IL_SPECIFICATION.md consolidates requirements, local assistance, constraints and test plan. 09q CI failed on Windows/macOS because ChangedManifestPreventsSave wrote 109 but expected 99; now mutates the JSON property and checks the exact unchanged file. 09r also failed; full cause not independently confirmed. CI rerun pending.
+
 ## Storage format 10 (development)
 
 Format 10 adds the document-level SpatialFlow boolean. Formats 1–9 default to false, preserving vertical layout; explicit save writes 10. Older binaries reject format 10. Version 9 recovery drafts remain readable if they do not enable spatial flow.

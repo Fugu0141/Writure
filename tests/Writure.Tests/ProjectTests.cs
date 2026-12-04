@@ -95,9 +95,12 @@ public sealed class ProjectTests : IDisposable
     {
         using var project = _store.Create(_temp, "Book");
         var original = File.ReadAllText(project.EntryPath);
-        File.WriteAllText(project.EntryPath, original.Replace("\"formatVersion\": 10", "\"formatVersion\": 109"));
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(original)!.AsObject();
+        manifest["formatVersion"] = 99;
+        var changed = manifest.ToJsonString();
+        File.WriteAllText(project.EntryPath, changed);
         Assert.Throws<InvalidDataException>(() => project.Save(project.Snapshot with { Parts = [project.Snapshot.Parts[0] with { Text = "new" }], Revision = 1 }));
-        Assert.Contains("99", File.ReadAllText(project.EntryPath));
+        Assert.Equal(changed, File.ReadAllText(project.EntryPath));
         Assert.Equal("", project.Snapshot.Parts[0].Text);
     }
 
