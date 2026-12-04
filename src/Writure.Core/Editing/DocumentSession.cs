@@ -160,6 +160,8 @@ public sealed class DocumentSession
         Apply(Snapshot.Parts.Select(p => p.Placement is null ? flow[order[next++]] : p).ToImmutableArray());
     }
 
+    public void SetSpatialFlow(bool enabled) => ApplySnapshot(Snapshot with { SpatialFlow = enabled });
+
     public void SetPlacement(long expectedRevision, Guid id, FixedPlacement? placement)
     {
         if (expectedRevision != Snapshot.Revision)

@@ -34,7 +34,7 @@ public sealed record DocumentPart(Guid Id, PartKind Kind, string Text, FixedPlac
 
 public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
     ImmutableArray<DocumentPart> Parts, ImmutableArray<TemplateDefinition>? TemplateDefinitions = null,
-    ImmutableArray<InputRule>? InputRuleOverrides = null)
+    ImmutableArray<InputRule>? InputRuleOverrides = null, bool SpatialFlow = false)
 {
     [JsonIgnore]
     public ImmutableArray<TemplateDefinition> Definitions => TemplateDefinitions ?? [];
@@ -92,7 +92,7 @@ public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
         Revision == other.Revision && DocumentEquals(other);
 
     public bool DocumentEquals(ProjectSnapshot other) =>
-        Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(p => p.First.ContentEquals(p.Second)) &&
+        SpatialFlow == other.SpatialFlow && Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(p => p.First.ContentEquals(p.Second)) &&
         Definitions.Length == other.Definitions.Length &&
         Definitions.Zip(other.Definitions).All(p => p.First.ContentEquals(p.Second)) &&
         RuleOverrides.SequenceEqual(other.RuleOverrides);

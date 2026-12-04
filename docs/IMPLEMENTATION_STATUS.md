@@ -1,4 +1,4 @@
-# Checkpoint 09p — physical-page free placement
+# Checkpoint 09q — variable-size horizontal flow foundation
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -181,17 +181,25 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 
 IL OFF exposes right-margin handles for complete single-page roots, including fixed overlays on pages without flow gaps. PaginatedLayout records transient root bounds using measured template dimensions or standard text line ink height and layout width; split roots are excluded. PageFreeDrag preserves the pointer grab offset, width, page and height, clamps to the printable rectangle, and avoids a conversion on click or return to the original position. Standard flowing text retains full printable width (vertical motion only); custom roots or narrower fixed parts can move horizontally. The drag preview is an outline, not live content. Release validates the proposed full publication before committing the existing SetPlacement transaction; errors preserve the model. The check is synchronous and can be slow for long documents. Shared capture cleanup handles Escape, mode changes, resize and pointer loss; the page receives focus and controls above it remain mounted during capture. Crowded or narrow margins still require continuous editing. No cross-page drag or schema change. Tests cover root metadata, movement bounds, fixed-only pages and undo. CI and real Windows validation pending.
 
-## Storage format 9 (development)
+## Variable-size horizontal flow foundation (Checkpoint 09q)
 
-Format 9 adds optional pageIndex to fixed placements. Formats 1–8 read as before, with missing pageIndex interpreted as page one. Explicit save upgrades to 9 while retaining prior generations; older binaries reject the new version.
+09n push and 09o PR CI succeeded at inspection; 09p remains unverified. User clarified that IL must support independent widths and heights, not vertical-only reordering. Requirements v0.7, basic design v0.3 and release plan now require two-dimensional dynamic arrangement. Explicit document setting SpatialFlow enables deterministic left-to-right shelf rows for complete templates, preserving measured root sizes; wrapping starts a new row whose height is the tallest root. Standard text, split templates and fixed overlays use the existing layout path; fixed overlays never consume shelf space. Intermediate row gaps use the logical insertion selector; physical markers remain row boundaries. Legacy vertical documents remain unchanged until explicit activation; the IL switch does not change layout mode. The toolbar setting is undoable and validates publication before committing. Current vertical paper IL handles are hidden in spatial mode pending 09r rectangle-based drag; free placement remains available. This is a foundation, not completed two-dimensional IL. Native continuous view is still a logical editor, not the spatial projection. CI and Windows validation pending.
 
-Format 8 adds optional placeholder and isDefaultInput to text element definitions. Versions 1–7 open with old behavior (single-field implicit default and common watermark); save migrates to 9 without overwriting old generations. Binaries predating format 8 reject format 8; format 9 is the current write format.
+## Storage format 10 (development)
 
-Format 7 adds optional inputRuleOverrides. Formats 1–6 load with the default # heading rule; explicit save upgrades to 9 while preserving old generations. Older binaries reject format 7 rather than dropping custom rules. Unknown targets and duplicate tokens are rejected.
+Format 10 adds the document-level SpatialFlow boolean. Formats 1–9 default to false, preserving vertical layout; explicit save writes 10. Older binaries reject format 10. Version 9 recovery drafts remain readable if they do not enable spatial flow.
+
+## Storage format 9 (historical)
+
+Format 9 adds optional pageIndex to fixed placements. Formats 1–8 read as before, with missing pageIndex interpreted as page one. Explicit save upgrades to 10 while retaining prior generations; older binaries reject the new version.
+
+Format 8 adds optional placeholder and isDefaultInput to text element definitions. Versions 1–7 open with old behavior (single-field implicit default and common watermark); save migrates to 10 without overwriting old generations. Binaries predating format 8 reject format 8; format 10 is the current write format.
+
+Format 7 adds optional inputRuleOverrides. Formats 1–6 load with the default # heading rule; explicit save upgrades to 10 while preserving old generations. Older binaries reject format 7 rather than dropping custom rules. Unknown targets and duplicate tokens are rejected.
 
 The entry file contains formatVersion, projectId and generation (GUID N format). Generation documents/document.json contains projectId, name, revision and an ordered parts array (id, kind numeric 0 body / 1 heading, text, optional placement with x/y/width in points). Invalid or duplicate IDs and unknown kinds are rejected. Snapshots are immutable; generation verification compares content structurally.
 
-Format 1 opens in memory as one literal body with a deterministic ID (project ID); explicit save writes format 9 and preserves the original generation. It does not rewrite the old document or interpret Markdown. Format 2 opens with all existing IDs and literal text, with flowing placement by default. Explicit save migrates to 9 and preserves the prior generation. Format 3 opens with existing placements intact. Format 4 adds templateDefinitions and optional template/fieldValues per part. Format 4 opens without images; format 5 adds optional imageId references. Format 5 opens with manual sizing; format 6 adds optional sizing, minimumFontSize and maximumWidth. Older binaries cannot open a format 6 entry. There is no automatic downgrade.
+Format 1 opens in memory as one literal body with a deterministic ID (project ID); explicit save writes format 10 and preserves the original generation. It does not rewrite the old document or interpret Markdown. Format 2 opens with all existing IDs and literal text, with flowing placement by default. Explicit save migrates to 10 and preserves the prior generation. Format 3 opens with existing placements intact. Format 4 adds templateDefinitions and optional template/fieldValues per part. Format 4 opens without images; format 5 adds optional imageId references. Format 5 opens with manual sizing; format 6 adds optional sizing, minimumFontSize and maximumWidth. Older binaries cannot open a format 6 entry. There is no automatic downgrade.
 
 The existing generation save, exclusive file handle, recent-index independence, and old-generation retention remain. Recovery UI is described above; no pruning or hostile-filesystem/power-loss guarantee. Save is synchronous.
 

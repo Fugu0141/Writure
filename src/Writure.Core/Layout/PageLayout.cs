@@ -100,6 +100,7 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
         var (lines, commands) = pages[0];
         var y = paper.Margin;
         var printableWidth = paper.Width - 2 * paper.Margin;
+        var shelf = new ShelfRow(printableWidth);
         PaginatedLayoutResult Fail(string message) => new(snapshot.ProjectId, snapshot.Revision, [], message);
         bool NextPage()
         {
@@ -127,10 +128,19 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
             list.Add(new(id, Math.Clamp(y - 3, paper.Margin, bottom)));
         }
 
+        void FlushShelf()
+        {
+            if (shelf.LastId is not Guid last) return;
+            y += shelf.Height + ShelfRow.Gap;
+            shelf.Clear();
+            AddGap(last);
+        }
+
         // Flow first, fixed overlay second. Fixed parts do not consume flow space.
         foreach (var part in snapshot.Parts.Where(p => p.Placement is null)
                      .Concat(snapshot.Parts.Where(p => p.Placement is not null)))
         {
+            if (part.Template is null || part.Placement is not null) FlushShelf();
             if (part.Template is null && part.Text.Length == 0) continue; // Empty input placeholders are not printable.
             var fixedPosition = part.Placement;
             var startX = paper.Margin + (fixedPosition?.X ?? 0);
@@ -163,6 +173,7 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                         splittable ? printableHeight * pageLimit : printableHeight);
                     if (measured.Height > printableHeight + epsilon && splittable)
                     {
+                        FlushShelf();
                         var split = TemplatePagination.Split(part.Id, definition, measured, measurer,
                             bottom - y, printableHeight, pageLimit - pages.Count + 1);
                         if (split.FirstOnNewPage && !NextPage())
@@ -185,9 +196,13 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                     }
                 }
                 catch (InvalidDataException ex) { return Fail($"自作パーツ {definition.Name}: {ex.Message}"); }
-                // Parts fitting one full page remain together.
+                // Narrow, fully fitting templates share a deterministic row.
+                var inShelf = snapshot.SpatialFlow && fixedPosition is null;
+                if (inShelf && (!shelf.CanFit(measured.Width) || y + Math.Max(shelf.Height, measured.Height) > bottom + epsilon))
+                    FlushShelf();
                 if (fixedPosition is null && y + measured.Height > bottom + epsilon && !NextPage())
                     return Fail("ページ数の上限を超えています。");
+                if (inShelf) startX += shelf.Add(part.Id, measured.Width, measured.Height);
                 AddRoot(fixedPosition?.PageIndex ?? pages.Count - 1, part.Id,
                     new(startX, y, fixedPosition?.Width ?? measured.Width, measured.Height));
                 foreach (var item in measured.Elements)
@@ -208,8 +223,11 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                             lines.Add(draw); commands.Add(draw);
                         }
                 }
-                y = fixedPosition is null ? y + measured.Height + 6 : flowY;
-                if (fixedPosition is null) AddGap(part.Id);
+                if (!inShelf)
+                {
+                    y = fixedPosition is null ? y + measured.Height + 6 : flowY;
+                    if (fixedPosition is null) AddGap(part.Id);
+                }
                 continue;
             }
             var style = TextStyle.For(part.Kind);
@@ -276,6 +294,7 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                 return true;
             }
         }
+        FlushShelf();
         return new(snapshot.ProjectId, snapshot.Revision,
             pages.Select((p, i) => new PageLayout(paper, p.Lines.ToImmutable(), p.Commands.ToImmutable(),
                 gaps.TryGetValue(i, out var list) ? list.ToImmutableArray() : [],

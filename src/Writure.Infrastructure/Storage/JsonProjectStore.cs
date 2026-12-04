@@ -6,7 +6,7 @@ namespace Writure.Infrastructure.Storage;
 public sealed partial class JsonProjectStore : IProjectStore, IProjectRescue
 {
     public const string Extension = ".writure";
-    private const int FormatVersion = 9;
+    private const int FormatVersion = 10;
 
     private sealed record Manifest(int FormatVersion, Guid ProjectId, string Generation);
     private sealed record RecoveryEnvelope(int FormatVersion, string BaseGeneration, DateTimeOffset WrittenAt,
@@ -75,7 +75,7 @@ public sealed partial class JsonProjectStore : IProjectStore, IProjectRescue
     {
         AtomicJson.RejectLinks(path);
         var manifest = AtomicJson.Read<Manifest>(path);
-        if (manifest.FormatVersion is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or FormatVersion) || manifest.ProjectId == Guid.Empty ||
+        if (manifest.FormatVersion is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or FormatVersion) || manifest.ProjectId == Guid.Empty ||
             !Guid.TryParseExact(manifest.Generation, "N", out var generation) ||
             generation == Guid.Empty)
             throw new InvalidDataException("未対応の形式または破損したプロジェクトです。");
@@ -102,6 +102,8 @@ public sealed partial class JsonProjectStore : IProjectStore, IProjectRescue
             throw new InvalidDataException("旧形式に新しい入力欄設定が含まれています。");
         if (manifest.FormatVersion < 9 && snapshot.Parts.Any(p => p.Placement is { PageIndex: not 0 }))
             throw new InvalidDataException("旧形式に新しいページ配置が含まれています。");
+        if (manifest.FormatVersion < 10 && snapshot.SpatialFlow)
+            throw new InvalidDataException("旧形式に二次元組版設定が含まれています。");
         if (snapshot.ProjectId != manifest.ProjectId)
             throw new InvalidDataException("Project ID mismatch.");
         return snapshot;
@@ -188,7 +190,8 @@ public sealed partial class JsonProjectStore : IProjectStore, IProjectRescue
         {
             if (!HasDraft) return null;
             var envelope = AtomicJson.Read<RecoveryEnvelope>(DraftPath);
-            if (envelope.FormatVersion != FormatVersion ||
+            if (envelope.FormatVersion is not (9 or FormatVersion) ||
+                (envelope.FormatVersion == 9 && envelope.Snapshot.SpatialFlow) ||
                 !Guid.TryParseExact(envelope.BaseGeneration, "N", out _))
                 throw new InvalidDataException("未対応または破損した回復データです。");
             CheckIdentity(envelope.Snapshot);

@@ -595,8 +595,8 @@ internal sealed class PageInspector : Border, IDisposable
             _gapLayer.Children.Add(marker);
             lastY = top;
         }
-        if (_ilEnabled) AddFlowHandles(snapshot, page, transform);
-        else AddFreeHandles(snapshot, page, transform);
+        if (_ilEnabled && !snapshot.SpatialFlow) AddFlowHandles(snapshot, page, transform);
+        else if (!_ilEnabled) AddFreeHandles(snapshot, page, transform);
     }
 
     private void AddFlowHandles(ProjectSnapshot snapshot, PageLayout page, PageImageTransform transform)

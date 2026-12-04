@@ -119,6 +119,7 @@ public sealed class EditorWindow : Window
                 : "IL OFF：ハンドルをドラッグして自由配置します。切替だけでは配置は変わりません。";
         };
         AddButton(toolbar, "流し込みへ戻す", ReturnToFlow);
+        AddButton(toolbar, "横並び組版 ON/OFF", ToggleSpatialFlow);
         var guides = new CheckBox { Content = "配置境界" };
         guides.Click += (_, _) =>
         {
@@ -715,6 +716,16 @@ public sealed class EditorWindow : Window
         _discardButton.IsVisible = false;
         UpdateState();
     }
+
+    private void ToggleSpatialFlow() => RunCommand(() =>
+    {
+        var enabled = !_session.Snapshot.SpatialFlow;
+        var proposed = _session.Snapshot with { SpatialFlow = enabled };
+        using (var validation = PreparedPublication.Create(proposed, _lease)) { }
+        _session.SetSpatialFlow(enabled);
+        RenderParts(_selected, false);
+        _status.Text = enabled ? "横並び組版 ON：自作パーツは寸法を維持して行内に配置します。" : "横並び組版 OFF：従来の縦方向組版です。";
+    });
 
     private void CommitPaperFlow(ProjectSnapshot snapshot, Guid id, ImmutableArray<Guid> order)
     {
