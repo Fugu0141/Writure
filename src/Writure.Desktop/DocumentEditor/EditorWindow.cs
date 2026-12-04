@@ -108,6 +108,10 @@ public sealed class EditorWindow : Window
         AddButton(toolbar, "名前付き入力を変換", ConvertNamedInput);
         AddButton(toolbar, "本文に変更", () => ChangeKind(PartKind.Body));
         AddButton(toolbar, "見出しに変更", () => ChangeKind(PartKind.Heading));
+        var splitBody = new Button { Content = "本文を分割" };
+        ToolTip.SetTip(splitBody, "カーソル位置（選択中は選択範囲の先頭）で本文を分割します。文字は削除しません。");
+        splitBody.Click += (_, _) => SplitSelectedBody();
+        toolbar.Children.Add(splitBody);
         AddButton(toolbar, "選択パーツを削除", Delete);
         toolbar.Children.Add(_ilToggle);
         _ilToggle.Click += (_, _) =>
@@ -1093,6 +1097,27 @@ public sealed class EditorWindow : Window
         _session.ChangeKind(id, kind);
         RenderParts(id);
     });
+
+    private void SplitSelectedBody()
+    {
+        if (_centralPage)
+        {
+            _status.Text = "本文の分割は連続編集画面で行ってください。";
+            return;
+        }
+        if (_selected is not Guid id || !_inputs.TryGetValue(id, out var input))
+        {
+            _status.Text = "分割する本文を選択してください。";
+            return;
+        }
+        var offset = input.SelectionStart;
+        RunCommand(() =>
+        {
+            var suffix = _session.SplitBody(_session.Snapshot, id, offset);
+            RenderParts(suffix);
+            _status.Text = "本文を分割しました。前後のブロックは独立して編集・リサイズできます。";
+        });
+    }
 
     private void Delete() => RunCommand(() =>
     {

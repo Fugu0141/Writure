@@ -215,7 +215,7 @@ public sealed class DocumentSession
             (part.Text[offset - 1] == '\r' && part.Text[offset] == '\n'))
             throw new ArgumentException("本文を有効な文字境界で分割してください。");
         secondSize?.Validate();
-        var suffix = DocumentPart.Create(text: part.Text[offset..]) with { Size = secondSize };
+        var suffix = DocumentPart.Create(text: part.Text[offset..]) with { Size = secondSize ?? part.Size };
         Apply(Snapshot.Parts.SetItem(index, part with { Text = part.Text[..offset] }).Insert(index + 1, suffix));
         return suffix.Id;
     }

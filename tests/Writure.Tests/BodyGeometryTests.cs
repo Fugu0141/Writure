@@ -40,6 +40,24 @@ public sealed class BodyGeometryTests
     }
 
     [Fact]
+    public void SplitInheritsWidthAndHeightUnlessExplicitlyOverridden()
+    {
+        var s = new DocumentSession(ProjectSnapshot.Create("Book"));
+        var id = s.Snapshot.Parts[0].Id;
+        s.ReplacePartText(id, "ABCDEFGHIJ");
+        s.SetInstanceSize(s.Snapshot, id, new(75, 24));
+        var original = s.Snapshot;
+
+        var suffix = s.SplitBody(original, id, 5);
+
+        Assert.Equal(new InstanceSize(75, 24), s.Snapshot.Parts.Single(p => p.Id == id).Size);
+        Assert.Equal(new InstanceSize(75, 24), s.Snapshot.Parts.Single(p => p.Id == suffix).Size);
+        Assert.Equal("ABCDEFGHIJ", string.Concat(s.Snapshot.Parts.Select(p => p.Text)));
+        Assert.True(s.Undo());
+        Assert.True(original.DocumentEquals(s.Snapshot));
+    }
+
+    [Fact]
     public void SplitRejectsInvalidBoundariesAndUndoRestoresExactly()
     {
         var s = new DocumentSession(ProjectSnapshot.Create("Book"));
