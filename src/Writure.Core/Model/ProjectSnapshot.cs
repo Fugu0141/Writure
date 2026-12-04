@@ -24,7 +24,7 @@ public sealed record InstanceSize(double Width, double Height)
 {
     public void Validate()
     {
-        if (!double.IsFinite(Width) || !double.IsFinite(Height) || Width <= 0 || Height <= 0 || Width > 480 || Height > 720)
+        if (!double.IsFinite(Width) || !double.IsFinite(Height) || Width <= 0 || Height <= 0 || Width > 600 || Height > 840)
             throw new InvalidDataException("インスタンスの寸法が不正です。");
     }
 }

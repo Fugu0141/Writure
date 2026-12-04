@@ -1,0 +1,162 @@
+using Writure.Core.Layout;
+using Writure.Core.Model;
+
+namespace Writure.Core.IL;
+
+public enum PageResizeHandle
+{
+    NorthWest, North, NorthEast, East, SouthEast, South, SouthWest, West
+}
+
+// A physical-page resize draft. Flowing roots keep their top-left anchor;
+// fixed roots may resize from any edge. The caller validates and previews
+// each candidate before it replaces the last accepted geometry.
+public sealed class PageResizeDrag
+{
+    private const double MinimumWidth = 12;
+    private const double MinimumHeight = 12;
+    private const double MaximumWidth = 600;
+    private const double MaximumHeight = 840;
+
+    private readonly PaperRect _area;
+    private readonly PaperPoint _start;
+    private readonly PageResizeHandle _handle;
+    private readonly FixedPlacement? _originalPlacement;
+
+    public ProjectSnapshot Snapshot { get; }
+    public Guid PartId { get; }
+    public int PageIndex { get; }
+    public PaperSize Paper { get; }
+    public PaperRect Original { get; }
+    public PaperRect Candidate { get; private set; }
+    public bool IsFixed => _originalPlacement is not null;
+    public bool Changed => !Same(Original, Candidate);
+    public bool LastAttemptValid { get; private set; } = true;
+    public string? Diagnostic { get; private set; }
+
+    public PageResizeDrag(ProjectSnapshot snapshot, PaperSize paper, int pageIndex,
+        PageRoot root, PaperPoint start, PageResizeHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        paper.Validate();
+        if (pageIndex < 0 || pageIndex >= FixedPlacement.MaxPageCount ||
+            !Enum.IsDefined(handle) ||
+            !new[] { root.Bounds.X, root.Bounds.Y, root.Bounds.Width, root.Bounds.Height, start.X, start.Y }.All(double.IsFinite) ||
+            root.Bounds.Width <= 0 || root.Bounds.Height <= 0)
+            throw new ArgumentException("リサイズ対象またはポインター座標が不正です。");
+
+        var part = snapshot.Parts.SingleOrDefault(p => p.Id == root.PartId)
+            ?? throw new ArgumentException("リサイズ対象のパーツがありません。");
+        if (part.Placement is { } placement && placement.PageIndex != pageIndex)
+            throw new InvalidOperationException("固定位置と表示ページが一致しません。");
+        if (part.Placement is null && handle is not (PageResizeHandle.East or PageResizeHandle.South or PageResizeHandle.SouthEast))
+            throw new ArgumentException("流し込みパーツは右辺・下辺からリサイズしてください。");
+
+        Snapshot = snapshot;
+        PartId = root.PartId;
+        PageIndex = pageIndex;
+        Paper = paper;
+        Original = Candidate = root.Bounds;
+        _originalPlacement = part.Placement;
+        _start = start;
+        _handle = handle;
+        _area = new(paper.Margin, paper.Margin,
+            paper.Width - 2 * paper.Margin, paper.Height - 2 * paper.Margin);
+        if (!Inside(_area, root.Bounds))
+            throw new ArgumentException("リサイズ対象が印刷可能域の外にあります。");
+    }
+
+    // A rejected pointer position leaves Candidate untouched. Returning to a
+    // valid point clears the diagnostic and permits a normal commit.
+    public bool Move(PaperPoint point, Func<PaperRect, string?> validate)
+    {
+        ArgumentNullException.ThrowIfNull(validate);
+        if (!double.IsFinite(point.X) || !double.IsFinite(point.Y))
+            throw new ArgumentException("ポインター座標が不正です。");
+
+        var desired = Calculate(point);
+        if (Same(desired, Candidate))
+        {
+            Diagnostic = null;
+            LastAttemptValid = true;
+            return false;
+        }
+
+        var diagnostic = validate(desired);
+        if (diagnostic is not null)
+        {
+            Diagnostic = diagnostic;
+            LastAttemptValid = false;
+            return false;
+        }
+
+        Candidate = desired;
+        Diagnostic = null;
+        LastAttemptValid = true;
+        return true;
+    }
+
+    public InstanceSize SizeFor(PaperRect bounds) => new(bounds.Width, bounds.Height);
+
+    public FixedPlacement? PlacementFor(PaperRect bounds) => _originalPlacement is { } placement
+        ? placement with
+        {
+            X = bounds.X - Paper.Margin,
+            Y = bounds.Y - Paper.Margin,
+            Width = bounds.Width
+        }
+        : null;
+
+    private PaperRect Calculate(PaperPoint point)
+    {
+        var left = Original.X;
+        var right = Original.X + Original.Width;
+        var top = Original.Y;
+        var bottom = Original.Y + Original.Height;
+        var west = _handle is PageResizeHandle.NorthWest or PageResizeHandle.West or PageResizeHandle.SouthWest;
+        var east = _handle is PageResizeHandle.NorthEast or PageResizeHandle.East or PageResizeHandle.SouthEast;
+        var north = _handle is PageResizeHandle.NorthWest or PageResizeHandle.North or PageResizeHandle.NorthEast;
+        var south = _handle is PageResizeHandle.SouthWest or PageResizeHandle.South or PageResizeHandle.SouthEast;
+
+        var minWidth = Math.Min(MinimumWidth, _area.Width);
+        var maxWidth = Math.Min(MaximumWidth, _area.Width);
+        if (west)
+        {
+            var minLeft = Math.Max(_area.X, right - maxWidth);
+            var maxLeft = Math.Min(right - minWidth, _area.X + _area.Width);
+            left = Math.Clamp(point.X, minLeft, maxLeft);
+        }
+        else if (east)
+        {
+            var minRight = Math.Max(left + minWidth, _area.X);
+            var maxRight = Math.Min(left + maxWidth, _area.X + _area.Width);
+            right = Math.Clamp(point.X, minRight, maxRight);
+        }
+
+        var minHeight = Math.Min(MinimumHeight, _area.Height);
+        var maxHeight = Math.Min(MaximumHeight, _area.Height);
+        if (north)
+        {
+            var minTop = Math.Max(_area.Y, bottom - maxHeight);
+            var maxTop = Math.Min(bottom - minHeight, _area.Y + _area.Height);
+            top = Math.Clamp(point.Y, minTop, maxTop);
+        }
+        else if (south)
+        {
+            var minBottom = Math.Max(top + minHeight, _area.Y);
+            var maxBottom = Math.Min(top + maxHeight, _area.Y + _area.Height);
+            bottom = Math.Clamp(point.Y, minBottom, maxBottom);
+        }
+
+        return new(left, top, right - left, bottom - top);
+    }
+
+    private static bool Inside(PaperRect area, PaperRect value) =>
+        value.X >= area.X - 0.00001 && value.Y >= area.Y - 0.00001 &&
+        value.X + value.Width <= area.X + area.Width + 0.00001 &&
+        value.Y + value.Height <= area.Y + area.Height + 0.00001;
+
+    private static bool Same(PaperRect a, PaperRect b) =>
+        Math.Abs(a.X - b.X) < 0.00001 && Math.Abs(a.Y - b.Y) < 0.00001 &&
+        Math.Abs(a.Width - b.Width) < 0.00001 && Math.Abs(a.Height - b.Height) < 0.00001;
+}

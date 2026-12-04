@@ -175,6 +175,33 @@ public sealed class DocumentSession
         ApplySnapshot(ProposeInstanceSize(Snapshot, id, size));
     }
 
+    public static ProjectSnapshot ProposeInstanceGeometry(ProjectSnapshot snapshot, Guid id,
+        InstanceSize size, FixedPlacement? placement)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        size.Validate();
+        var part = snapshot.Parts.FirstOrDefault(p => p.Id == id)
+            ?? throw new ArgumentException("Unknown document part.", nameof(id));
+        if ((part.Placement is null) != (placement is null))
+            throw new InvalidOperationException("リサイズ中に配置状態を変更することはできません。");
+        placement?.Validate();
+        var proposed = snapshot with
+        {
+            Parts = snapshot.Parts.SetItem(snapshot.Parts.IndexOf(part),
+                part with { Size = size, Placement = placement })
+        };
+        proposed.Validate();
+        return proposed;
+    }
+
+    public void SetInstanceGeometry(ProjectSnapshot expected, Guid id,
+        InstanceSize size, FixedPlacement? placement)
+    {
+        if (!ReferenceEquals(expected, Snapshot))
+            throw new InvalidOperationException("Document changed during resize.");
+        ApplySnapshot(ProposeInstanceGeometry(Snapshot, id, size, placement));
+    }
+
     // Explicit logical split, not a publication fragment. Preserve every UTF-16
     // character and the first ID; the new suffix has an independent size.
     public Guid SplitBody(ProjectSnapshot expected, Guid id, int offset, InstanceSize? secondSize = null)

@@ -58,6 +58,15 @@ public sealed class PreparedPublication : IDisposable
             ? result.Pages[pageIndex] : null;
     }
 
+    // Reuse the frozen measurement backend to prepare a transient, fully
+    // remeasured geometry candidate without mutating the source snapshot.
+    public PaginatedLayoutResult ArrangeGeometryPreview(Guid partId, InstanceSize size, FixedPlacement? placement)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var candidate = DocumentSession.ProposeInstanceGeometry(_snapshot, partId, size, placement);
+        return new PaginatedLayout(_backend).Arrange(candidate, PaperSize.A4);
+    }
+
     public byte[] RenderLayout(PageLayout page)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

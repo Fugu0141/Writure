@@ -75,7 +75,8 @@ public sealed class EditorWindow : Window
         _session = new DocumentSession(lease.Snapshot);
         _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels,
             BeginPageEdit, ApplyPageEdit, FinishPageEdit, active => _surface.IsEnabled = !active, InsertFromPaperAsync,
-            BeginPaperGap, ApplyPaperGap, ApplyPaperGapField, ConvertPaperGap, CompletePaperGap, FinishPaperGap, CommitPaperFlow, CommitPaperFree);
+            BeginPaperGap, ApplyPaperGap, ApplyPaperGapField, ConvertPaperGap, CompletePaperGap, FinishPaperGap,
+            CommitPaperFlow, CommitPaperFree, CommitPaperResize);
         _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();

@@ -40,14 +40,17 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly Canvas _dragPreview = new() { IsHitTestVisible = false };
     private readonly Action<ProjectSnapshot, Guid, ImmutableArray<Guid>> _commitFlow;
     private readonly Action<ProjectSnapshot, Guid, FixedPlacement> _commitFree;
+    private readonly Action<ProjectSnapshot, Guid, InstanceSize, FixedPlacement?> _commitResize;
     private PageFreeDrag? _freeDrag;
+    private PageResizeDrag? _resizeDrag;
+    private PageLayout? _resizePreview;
     private IPointer? _paperDragPointer;
     private PageFlowDrag? _paperDrag;
     private PageSpatialDrag? _spatialDrag;
     private Bitmap? _dragBitmap;
     private PageImageTransform? _dragTransform;
     private bool _ilEnabled = true;
-    public bool IsDragging => _paperDrag is not null || _freeDrag is not null || _spatialDrag is not null;
+    public bool IsDragging => _paperDrag is not null || _freeDrag is not null || _spatialDrag is not null || _resizeDrag is not null;
     private PaperGapOverlay? _gapOverlay;
     private readonly Canvas _editLayer = new() { ClipToBounds = true };
     private readonly CheckBox _editMode = new() { Content = "紙面編集（試作）" };
@@ -87,12 +90,14 @@ internal sealed class PageInspector : Border, IDisposable
         Action<PaperGapDraft, Guid, string> applyGapField, Action<PaperGapDraft> convertGap,
         Action<PaperGapDraft, InputCandidate, string, int, int, int> completeGap,
         Action<PaperGapDraft> finishGap, Action<ProjectSnapshot, Guid, ImmutableArray<Guid>> commitFlow,
-        Action<ProjectSnapshot, Guid, FixedPlacement> commitFree)
+        Action<ProjectSnapshot, Guid, FixedPlacement> commitFree,
+        Action<ProjectSnapshot, Guid, InstanceSize, FixedPlacement?> commitResize)
     {
         _assets = assets; _jump = jump; _jumpText = jumpText; _layoutChanged = layoutChanged;
         _beginEdit = beginEdit; _applyEdit = applyEdit; _finishEdit = finishEdit; _editingChanged = editingChanged; _insertPart = insertPart;
         _beginGap = beginGap; _applyGap = applyGap; _finishGap = finishGap;
-        _applyGapField = applyGapField; _convertGap = convertGap; _completeGap = completeGap; _commitFlow = commitFlow; _commitFree = commitFree;
+        _applyGapField = applyGapField; _convertGap = convertGap; _completeGap = completeGap;
+        _commitFlow = commitFlow; _commitFree = commitFree; _commitResize = commitResize;
         IsVisible = false; Padding = new Thickness(8);
         BorderThickness = new Thickness(1); BorderBrush = Brushes.Gray;
         var refresh = new Button { Content = "再組版" };
@@ -575,6 +580,10 @@ internal sealed class PageInspector : Border, IDisposable
         var margin = page.Paper.Margin * transform.Scale;
         // Spatial grips are attached to actual roots rather than the margin.
         if (_ilEnabled && snapshot.SpatialFlow) AddSpatialHandles(snapshot, page, transform);
+        // Resize handles live on the actual root bounds, independently of the
+        // IL move mode. Flow roots keep their top-left anchor; fixed roots can
+        // resize from any edge.
+        AddResizeHandles(snapshot, page, transform);
         // Keep the other controls inside the paper margin.
         if (margin < 24) return;
         var lastY = double.NegativeInfinity;
@@ -621,6 +630,127 @@ internal sealed class PageInspector : Border, IDisposable
             grip.PointerPressed += (_, e) => BeginSpatialDrag(snapshot, page, root.PartId, transform, e);
             _gapLayer.Children.Add(grip);
         }
+    }
+
+    private void AddResizeHandles(ProjectSnapshot snapshot, PageLayout page, PageImageTransform transform)
+    {
+        foreach (var root in page.Roots)
+        {
+            var part = snapshot.Parts.FirstOrDefault(p => p.Id == root.PartId);
+            if (part is null) continue;
+            var box = transform.ToView(root.Bounds);
+            if (box.Width < 18 || box.Height < 18) continue;
+            PageResizeHandle[] handles = part.Placement is null
+                ? [PageResizeHandle.East, PageResizeHandle.South, PageResizeHandle.SouthEast]
+                : Enum.GetValues<PageResizeHandle>();
+            foreach (var handle in handles)
+            {
+                var (x, y) = handle switch
+                {
+                    PageResizeHandle.NorthWest => (box.X, box.Y),
+                    PageResizeHandle.North => (box.X + box.Width / 2, box.Y),
+                    PageResizeHandle.NorthEast => (box.X + box.Width, box.Y),
+                    PageResizeHandle.East => (box.X + box.Width, box.Y + box.Height / 2),
+                    PageResizeHandle.SouthEast => (box.X + box.Width, box.Y + box.Height),
+                    PageResizeHandle.South => (box.X + box.Width / 2, box.Y + box.Height),
+                    PageResizeHandle.SouthWest => (box.X, box.Y + box.Height),
+                    _ => (box.X, box.Y + box.Height / 2)
+                };
+                var grip = new Border
+                {
+                    Width = 12, Height = 12, Background = Brushes.DarkOrange,
+                    BorderBrush = Brushes.White, BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(2)
+                };
+                ToolTip.SetTip(grip, "紙面上でパーツの幅・高さを変更");
+                grip.PointerPressed += (_, e) => BeginResize(snapshot, page, root, transform, handle, e);
+                Canvas.SetLeft(grip, x + _image.Bounds.X - _gapLayer.Bounds.X - 6);
+                Canvas.SetTop(grip, y + _image.Bounds.Y - _gapLayer.Bounds.Y - 6);
+                _gapLayer.Children.Add(grip);
+            }
+        }
+    }
+
+    private void BeginResize(ProjectSnapshot snapshot, PageLayout page, PageRoot root,
+        PageImageTransform transform, PageResizeHandle handle, PointerPressedEventArgs e)
+    {
+        if (!_central || IsEditing || _inserting || !IsCurrent ||
+            !ReferenceEquals(snapshot, _rendered) || _publication is null ||
+            !e.GetCurrentPoint(_pageSurface).Properties.IsLeftButtonPressed) return;
+        try
+        {
+            var position = e.GetPosition(_image);
+            _resizeDrag = new PageResizeDrag(snapshot, page.Paper, _page, root,
+                transform.ToPaper(position.X, position.Y), handle);
+            _resizePreview = page;
+            StartPaperCapture(e, transform);
+            DrawResizeDrag();
+            e.Handled = true;
+        }
+        catch (Exception ex)
+        {
+            CancelPaperDrag();
+            _status.Text = "リサイズを開始できません: " + ex.Message;
+        }
+    }
+
+    private string? ValidateResize(PageResizeDrag drag, PaperRect desired, PreparedPublication publication)
+    {
+        try
+        {
+            if (!ReferenceEquals(drag.Snapshot, _rendered) || !IsCurrent)
+                return "文書が変更されました。最新の紙面からやり直してください。";
+
+            if (_ilEnabled && drag.IsFixed)
+            {
+                var originalPage = publication.Pages[_page];
+                static bool Overlap(PaperRect a, PaperRect b) =>
+                    a.X < b.X + b.Width - 0.00001 && a.X + a.Width > b.X + 0.00001 &&
+                    a.Y < b.Y + b.Height - 0.00001 && a.Y + a.Height > b.Y + 0.00001;
+                // Preserve overlaps that already existed; IL only prevents this
+                // resize from introducing a new collision with another root.
+                var existing = originalPage.Roots.Where(r => r.PartId != drag.PartId &&
+                    Overlap(r.Bounds, drag.Original)).Select(r => r.PartId).ToHashSet();
+                var roots = originalPage.Roots.Where(r => r.PartId == drag.PartId || !existing.Contains(r.PartId))
+                    .Select(r => new AssistRoot(r.PartId, r.Bounds, r.PartId == drag.PartId)).ToArray();
+                var area = new PaperRect(originalPage.Paper.Margin, originalPage.Paper.Margin,
+                    originalPage.Paper.Width - 2 * originalPage.Paper.Margin,
+                    originalPage.Paper.Height - 2 * originalPage.Paper.Margin);
+                var assist = LocalLayoutAssist.Propose(area, roots, drag.PartId, desired,
+                    new AssistOptions(MaxNeighbors: 0));
+                if (!assist.IsSuccess) return assist.Diagnostic;
+            }
+
+            var result = publication.ArrangeGeometryPreview(drag.PartId, drag.SizeFor(desired),
+                drag.PlacementFor(desired));
+            if (!result.IsSuccess) return result.Diagnostic ?? "この寸法では組版できません。";
+            if (_page >= result.Pages.Length) return "変更後のページが存在しません。";
+            _resizePreview = result.Pages[_page];
+            return null;
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    private void DrawResizeDrag()
+    {
+        if (_resizeDrag is not { } drag || _dragTransform is not { } transform ||
+            _publication is null || _resizePreview is not { } page) return;
+        using var png = new MemoryStream(_publication.RenderLayout(page));
+        var replacement = new Bitmap(png);
+        var old = _dragBitmap; _dragBitmap = replacement;
+        _image.Source = replacement; old?.Dispose();
+        _dragPreview.Children.Clear();
+        var root = page.Roots.FirstOrDefault(r => r.PartId == drag.PartId);
+        if (root is not null)
+        {
+            var box = transform.ToView(root.Bounds);
+            var outline = new Border { Width = box.Width, Height = box.Height,
+                BorderBrush = Brushes.DarkOrange, BorderThickness = new Thickness(2) };
+            Canvas.SetLeft(outline, box.X + _image.Bounds.X - _dragPreview.Bounds.X);
+            Canvas.SetTop(outline, box.Y + _image.Bounds.Y - _dragPreview.Bounds.Y);
+            _dragPreview.Children.Add(outline);
+        }
+        _status.Text = drag.Diagnostic ?? $"リサイズ候補: {drag.Candidate.Width:0.#} × {drag.Candidate.Height:0.#} pt";
     }
 
     private void BeginSpatialDrag(ProjectSnapshot snapshot, PageLayout page, Guid id,
@@ -803,6 +933,12 @@ internal sealed class PageInspector : Border, IDisposable
                 spatial.Move(point, order => publication.ArrangeFlowPreview(order, _page))) DrawSpatialDrag();
             else if (_paperDrag is { } drag && drag.Move(point.Y)) DrawPaperDrag();
             else if (_freeDrag is { } free && free.Move(point)) DrawFreeDrag();
+            else if (_resizeDrag is { } resize && _publication is { } publication)
+            {
+                if (resize.Move(point, bounds => ValidateResize(resize, bounds, publication))) DrawResizeDrag();
+                else if (resize.Diagnostic is { } diagnostic) _status.Text = "リサイズできません: " + diagnostic;
+                else _status.Text = $"リサイズ候補: {resize.Candidate.Width:0.#} × {resize.Candidate.Height:0.#} pt";
+            }
         }
         catch (Exception ex) { CancelPaperDrag(); _status.Text = "移動を中止しました: " + ex.Message; }
         e.Handled = true;
@@ -815,19 +951,25 @@ internal sealed class PageInspector : Border, IDisposable
         {
             var position = e.GetPosition(_image);
             var point = transform.ToPaper(position.X, position.Y);
-            var flow = _paperDrag; var free = _freeDrag; var spatial = _spatialDrag;
+            var flow = _paperDrag; var free = _freeDrag; var spatial = _spatialDrag; var resize = _resizeDrag;
             flow?.Move(point.Y); free?.Move(point);
             if (spatial is not null && _publication is { } publication)
                 spatial.Move(point, order => publication.ArrangeFlowPreview(order, _page));
-            var valid = IsCurrent && (spatial is not null
-                ? _ilEnabled && ReferenceEquals(spatial.Snapshot, _rendered)
-                : flow is not null ? _ilEnabled && ReferenceEquals(flow.Snapshot, _rendered)
-                : free is not null && !_ilEnabled && ReferenceEquals(free.Snapshot, _rendered));
+            if (resize is not null && _publication is { } resizePublication)
+                resize.Move(point, bounds => ValidateResize(resize, bounds, resizePublication));
+            var valid = IsCurrent && (resize is not null
+                ? resize.LastAttemptValid && ReferenceEquals(resize.Snapshot, _rendered)
+                : spatial is not null
+                    ? _ilEnabled && ReferenceEquals(spatial.Snapshot, _rendered)
+                    : flow is not null ? _ilEnabled && ReferenceEquals(flow.Snapshot, _rendered)
+                    : free is not null && !_ilEnabled && ReferenceEquals(free.Snapshot, _rendered));
             ClearPaperDrag();
             if (!valid) throw new InvalidOperationException("紙面が変更されました。");
             if (spatial is { Changed: true }) _commitFlow(spatial.Snapshot, spatial.DraggedId, spatial.Order);
             else if (flow is { Changed: true }) _commitFlow(flow.Snapshot, flow.DraggedId, flow.Order);
             else if (free is { Changed: true }) _commitFree(free.Snapshot, free.PartId, free.Candidate);
+            else if (resize is { Changed: true })
+                _commitResize(resize.Snapshot, resize.PartId, resize.SizeFor(resize.Candidate), resize.PlacementFor(resize.Candidate));
             if (IsCurrent) UpdateNavigation();
         }
         catch (Exception ex) { ClearPaperDrag(); if (IsCurrent) UpdateNavigation(); _status.Text = "移動できません: " + ex.Message; }
@@ -838,7 +980,8 @@ internal sealed class PageInspector : Border, IDisposable
     {
         if (!IsDragging) return;
         var pointer = _paperDragPointer;
-        _freeDrag = null; _paperDrag = null; _spatialDrag = null; _paperDragPointer = null; _dragTransform = null;
+        _freeDrag = null; _paperDrag = null; _spatialDrag = null; _resizeDrag = null; _resizePreview = null;
+        _paperDragPointer = null; _dragTransform = null;
         if (_dragBitmap is { } transient)
         {
             _dragBitmap = null; _image.Source = _bitmap; transient.Dispose();
