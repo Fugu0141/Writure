@@ -28,6 +28,18 @@ public static class WritingNavigation
             .Select(e => new WritingTarget(id, e.Id)).ToImmutableArray();
     }
 
+    // Within one logical part, never skip a nonprinting field or cross a gap.
+    public static WritingTarget? AdjacentField(ProjectSnapshot snapshot, WritingTarget current, bool reverse)
+    {
+        if (current.IsGap || current.PartId is not Guid id || !snapshot.Parts.Any(p => p.Id == id))
+            return null;
+        var order = Fields(snapshot, id);
+        var index = order.IndexOf(current);
+        if (index < 0) return null;
+        var next = index + (reverse ? -1 : 1);
+        return next >= 0 && next < order.Length ? order[next] : null;
+    }
+
     public static WritingTarget? Adjacent(ProjectSnapshot snapshot, WritingTarget current, bool reverse)
     {
         var fixedPart = !current.IsGap && current.PartId is Guid id &&

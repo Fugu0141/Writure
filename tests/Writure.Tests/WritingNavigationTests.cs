@@ -41,6 +41,12 @@ public sealed class WritingNavigationTests
         var order = WritingNavigation.Flow(s.Snapshot);
         Assert.Equal(new WritingTarget[] { new(null, IsGap: true), new(a), new(a, IsGap: true),
             new(b, t.Elements[0].Id), new(b, t.Elements[1].Id), new(b, IsGap: true) }, order.ToArray());
+        Assert.Equal(order[4], WritingNavigation.AdjacentField(s.Snapshot, order[3], false));
+        Assert.Equal(order[3], WritingNavigation.AdjacentField(s.Snapshot, order[4], true));
+        Assert.Null(WritingNavigation.AdjacentField(s.Snapshot, order[3], true));
+        Assert.Null(WritingNavigation.AdjacentField(s.Snapshot, order[4], false));
+        Assert.Null(WritingNavigation.AdjacentField(s.Snapshot, order[2], false));
+        Assert.Null(WritingNavigation.AdjacentField(s.Snapshot, new(Guid.NewGuid()), false));
         Assert.Equal(order[4], WritingNavigation.Adjacent(s.Snapshot, order[3], false));
         Assert.Equal(order[2], WritingNavigation.Adjacent(s.Snapshot, order[3], true));
         Assert.Null(WritingNavigation.Adjacent(s.Snapshot, order[^1], false));

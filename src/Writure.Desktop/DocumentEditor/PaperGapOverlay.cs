@@ -1,6 +1,9 @@
+using System.Collections.Immutable;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -29,6 +32,9 @@ internal sealed class PaperGapOverlay : Border
     private readonly Button _suggest = new() { Content = "入力候補" };
     private readonly Button _convert = new() { Content = "名前付き入力を変換" };
     private readonly Action<PaperGapOverlay, Guid, string> _fieldChanged;
+    private readonly Action<PaperGapOverlay, InputCandidate> _complete;
+    private ImmutableArray<InputCandidate> _shownCandidates = [];
+    private int _candidateIndex;
     private TemplateReference? _shownTemplate;
     private PartKind _shownKind = PartKind.Body;
     private bool _syncing;
@@ -47,7 +53,7 @@ internal sealed class PaperGapOverlay : Border
         Action<PaperGapOverlay, InputCandidate> complete,
         Action<PaperGapOverlay> finish, Action<PaperGapOverlay> discard)
     {
-        Draft = draft; PaperY = paperY; _fieldChanged = fieldChanged;
+        Draft = draft; PaperY = paperY; _fieldChanged = fieldChanged; _complete = complete;
         Background = Brushes.White; BorderBrush = Brushes.SteelBlue;
         BorderThickness = new Thickness(2); Padding = new Thickness(6);
         var stack = new StackPanel { Spacing = 4 };
@@ -61,22 +67,68 @@ internal sealed class PaperGapOverlay : Border
         _convert.Click += (_, _) => convert(this);
         _suggest.Click += (_, _) =>
         {
-            _candidates.Children.Clear();
             var candidates = Draft.Suggest(Text, Caret, SelectionStart, SelectionEnd);
+            ShowCandidates(candidates, 0);
             if (candidates.IsEmpty)
                 _status.Text = "入力末尾にカーソルを置いてください。該当する候補がない場合もあります。";
-            foreach (var candidate in candidates)
-            {
-                var button = new Button { Content = candidate.Label };
-                button.Click += (_, _) => complete(this, candidate);
-                _candidates.Children.Add(button);
-            }
         };
+        ToolTip.SetTip(_suggest, "Ctrl+Alt+↑↓ で候補選択、Ctrl+Alt+Enter で適用");
+        _input.AddHandler(KeyDownEvent, OnCompletionKey, RoutingStrategies.Tunnel);
         actions.Children.Add(end); actions.Children.Add(_convert); actions.Children.Add(_suggest); actions.Children.Add(_drop);
         stack.Children.Add(_candidates);
         stack.Children.Add(actions); stack.Children.Add(_status);
         Child = new ScrollViewer { Content = stack };
         _input.TextChanged += (_, _) => { if (!_syncing && !ShowsTemplate) changed(this); };
+    }
+
+    private void ShowCandidates(ImmutableArray<InputCandidate> candidates, int index)
+    {
+        _shownCandidates = candidates; _candidateIndex = index;
+        _candidates.Children.Clear();
+        for (var i = 0; i < candidates.Length; i++)
+        {
+            var candidate = candidates[i];
+            var button = new Button { Content = (i == index ? "● " : "") + candidate.Label };
+            button.Click += (_, _) => _complete(this, candidate);
+            _candidates.Children.Add(button);
+        }
+    }
+
+    private void OnCompletionKey(object? sender, KeyEventArgs e)
+    {
+        if (ShowsTemplate || !_input.IsFocused ||
+            e.KeyModifiers != (KeyModifiers.Control | KeyModifiers.Alt) ||
+            e.Key is not (Key.Up or Key.Down or Key.Enter)) return;
+        var candidates = Draft.Suggest(Text, Caret, SelectionStart, SelectionEnd);
+        if (candidates.IsEmpty) { ShowCandidates([], 0); return; }
+        var same = _shownCandidates.SequenceEqual(candidates);
+        var index = same ? _candidateIndex : 0;
+        if (e.Key == Key.Enter)
+        {
+            _complete(this, candidates[index]);
+        }
+        else
+        {
+            if (same) index = (index + (e.Key == Key.Down ? 1 : -1) + candidates.Length) % candidates.Length;
+            ShowCandidates(candidates, index);
+        }
+        e.Handled = true;
+    }
+
+    private void OnFieldKey(Guid fieldId, TextBox input, KeyEventArgs e)
+    {
+        if (!input.IsFocused || e.KeyModifiers != (KeyModifiers.Control | KeyModifiers.Alt) ||
+            e.Key is not (Key.Left or Key.Right) || Draft.PartId is not Guid id ||
+            !_fieldInputs.TryGetValue(fieldId, out var current) || current != input) return;
+        e.Handled = true;
+        if (WritingNavigation.AdjacentField(Draft.CurrentSnapshot, new(id, fieldId), e.Key == Key.Left)
+                is not { FieldId: Guid nextId } || !_fieldInputs.TryGetValue(nextId, out var next))
+        {
+            _status.Text = "同じパーツに移動先の入力欄がありません。";
+            return;
+        }
+        // The native source control stays mounted; never discard pending text.
+        next.Focus();
     }
 
     public void SyncFromDraft()
@@ -108,6 +160,8 @@ internal sealed class PaperGapOverlay : Border
                         if (!_syncing && _fieldInputs.TryGetValue(id, out var current) && current == input)
                             _fieldChanged(this, id, input.Text ?? "");
                     };
+                    input.AddHandler(KeyDownEvent, (_, e) => OnFieldKey(id, input, e), RoutingStrategies.Tunnel);
+                    ToolTip.SetTip(input, "Ctrl+Alt+←→ で同じパーツの前後の入力欄へ移動");
                     controls.Add(id, input);
                 }
                 _fieldInputs.Clear(); _fields.Children.Clear();
@@ -174,9 +228,9 @@ internal sealed class PaperGapOverlay : Border
     public void FocusInput() => _input.Focus();
     public void Accepted()
     {
-        _candidates.Children.Clear();
+        ShowCandidates([], 0);
         _status.Text = Draft.PartId is null ? "まだパーツはありません。" : "文書に反映済み（保存は別途必要）";
         _drop.IsVisible = false;
     }
-    public void Report(string message) { _candidates.Children.Clear(); _status.Text = message; _drop.IsVisible = true; }
+    public void Report(string message) { ShowCandidates([], 0); _status.Text = message; _drop.IsVisible = true; }
 }

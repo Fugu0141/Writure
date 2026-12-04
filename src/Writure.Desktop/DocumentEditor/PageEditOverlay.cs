@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Writure.Core.Editing;
 using Writure.Core.Layout;
@@ -23,7 +25,7 @@ internal sealed class PageEditOverlay : Border
     public int SourceCaret => checked(Draft.RangeStart + Math.Clamp(_input.CaretIndex, 0, Text.Length));
     public double AnchorY { get; }
     public PageEditOverlay(PageEditDraft draft, double anchorY, Action<PageEditOverlay> changed, Action<PageEditOverlay> finish, Action<PageEditOverlay> restore, Action<PageEditOverlay> discardPending,
-        Action<PageEditOverlay, int> navigate)
+        Action<PageEditOverlay, int> navigate, Action<PageEditOverlay, int> navigateField)
     {
         Draft = draft; AnchorY = anchorY;
         Background = Brushes.White; BorderBrush = Brushes.SteelBlue;
@@ -59,6 +61,29 @@ internal sealed class PageEditOverlay : Border
         next.Click += (_, _) => navigate(this, 1);
         caret.Click += (_, _) => navigate(this, 0);
         actions.Children.Add(previous); actions.Children.Add(next); actions.Children.Add(caret);
+        if (draft.Target.FieldId is not null)
+        {
+            var previousField = new Button { Content = "前の入力欄" };
+            var nextField = new Button { Content = "次の入力欄" };
+            previousField.Click += (_, _) => navigateField(this, -1);
+            nextField.Click += (_, _) => navigateField(this, 1);
+            actions.Children.Add(previousField); actions.Children.Add(nextField);
+        }
+        ToolTip.SetTip(_input, "Ctrl+Alt+↑↓: 前後の断片 / Ctrl+Alt+←→: 前後の入力欄");
+        _input.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (!_input.IsFocused || e.KeyModifiers != (KeyModifiers.Control | KeyModifiers.Alt)) return;
+            if (e.Key is Key.Up or Key.Down)
+            {
+                e.Handled = true;
+                navigate(this, e.Key == Key.Up ? -1 : 1);
+            }
+            else if (draft.Target.FieldId is not null && e.Key is (Key.Left or Key.Right))
+            {
+                e.Handled = true;
+                navigateField(this, e.Key == Key.Left ? -1 : 1);
+            }
+        }, RoutingStrategies.Tunnel);
         stack.Children.Add(actions);
         _discardPending = drop;
         _status.Foreground = Brushes.DarkRed;

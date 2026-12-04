@@ -280,9 +280,11 @@ internal sealed class PageInspector : Border, IDisposable
     }
 
     private PageEditOverlay CreateOverlay(PageEditDraft draft, double y) =>
-        new(draft, y, ChangeOverlay, FinishOverlay, RestoreOverlay, DiscardPendingOverlay, NavigateOverlay);
+        new(draft, y, ChangeOverlay, FinishOverlay, RestoreOverlay, DiscardPendingOverlay,
+            (overlay, direction) => NavigateOverlay(overlay, direction),
+            (overlay, direction) => NavigateOverlay(overlay, direction, true));
 
-    private void NavigateOverlay(PageEditOverlay overlay, int direction)
+    private void NavigateOverlay(PageEditOverlay overlay, int direction, bool field = false)
     {
         if (_overlay != overlay) return;
         Bitmap? replacement = null;
@@ -299,7 +301,23 @@ internal sealed class PageInspector : Border, IDisposable
                 return;
             }
             var source = overlay.Draft.Target;
-            var destination = direction == 0
+            PageFragmentTarget? destination;
+            if (field)
+            {
+                var adjacent = WritingNavigation.AdjacentField(snapshot, new(source.PartId, source.FieldId), direction < 0);
+                if (adjacent is not { PartId: Guid partId, FieldId: Guid fieldId })
+                {
+                    overlay.Notice("同じパーツに移動先の入力欄がありません。");
+                    return;
+                }
+                destination = PageFragmentNavigation.Endpoint(_publication.Pages, partId, fieldId, direction < 0);
+                if (destination is null)
+                {
+                    overlay.Notice("移動先は非印刷の入力欄です。編集終了後に連続編集から入力できます。");
+                    return;
+                }
+            }
+            else destination = direction == 0
                 ? PageFragmentNavigation.AtCaret(_publication.Pages, source.PartId, source.FieldId, overlay.SourceCaret, _page)
                 : PageFragmentNavigation.Adjacent(_publication.Pages, source.PartId, source.FieldId, _page, direction < 0);
             if (destination is null)
@@ -309,11 +327,12 @@ internal sealed class PageInspector : Border, IDisposable
             }
             var page = destination.PageIndex;
             var region = _wholeField.IsChecked == true ? null :
-                _publication.InputRegion(page, source.PartId, source.FieldId);
+                _publication.InputRegion(page, destination.Text.PartId, destination.Text.FieldId);
             // Create from the exact accepted snapshot; the normal begin callback
             // cannot run while the continuous editor is intentionally locked.
             var draft = new PageEditDraft(snapshot, destination.Text, region);
-            if (page == _page && draft.RangeStart == overlay.Draft.RangeStart &&
+            if (page == _page && draft.Target.PartId == source.PartId && draft.Target.FieldId == source.FieldId &&
+                draft.RangeStart == overlay.Draft.RangeStart &&
                 draft.CurrentEditableText == overlay.Draft.CurrentEditableText)
             {
                 overlay.Notice("現在の編集範囲にカーソルがあります。");
@@ -333,7 +352,7 @@ internal sealed class PageInspector : Border, IDisposable
             _image.Source = _bitmap; old?.Dispose();
             _page = page;
             _pageLabel.Text = $"{_page + 1} / {_publication.Pages.Length}";
-            _status.Text = "同じ論理入力欄の別の編集範囲へ移動しました。";
+            _status.Text = field ? "同じパーツの別の入力欄へ移動しました。" : "同じ論理入力欄の別の編集範囲へ移動しました。";
             UpdateOverlayRegion();
             Dispatcher.UIThread.Post(() => { if (_overlay == next) next.FocusAtSource(); });
         }

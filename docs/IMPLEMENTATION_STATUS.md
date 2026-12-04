@@ -1,4 +1,4 @@
-# Checkpoint 09m — explicit paper gap input completion
+# Checkpoint 09n — explicit keyboard and field navigation on paper
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -168,6 +168,10 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 ## Explicit paper gap input completion (Checkpoint 09m)
 
 09l CI run 47147257358 completed successfully. The native paper gap editor now offers an explicit input-candidates button, reusing Core InputCompletion for standard rules, template names and named field prefixes. Candidates require the native text to match the accepted snapshot, caret at the end and no selection. Applying revalidates snapshot identity and all candidate conditions; a stale candidate never flushes or rewrites pending native input. Expansion uses the existing session history and stable part ID; non-expanding field-name completion synchronizes the same native control and restores its caret. Candidate buttons clear on accepted changes or errors. Ordinary typing and layout refresh retain the native control. Tests cover expansion/undo, stale conditions and literal field-name completion. No additional automatic keyboard interception is introduced; Windows focus/IME behavior and paper IL remain pending. No storage change.
+
+## Explicit keyboard and field navigation on paper (Checkpoint 09n)
+
+09m CI runs 47236717310 and 47236705864 were in progress at inspection. Paper gap completion now supports the same Ctrl+Alt+Up/Down/Enter chord as continuous editing. Native template inputs support Ctrl+Alt+Left/Right between fields of the same logical part; the existing controls remain mounted and ordinary input is not intercepted. Existing page range overlays support explicit fragment shortcuts (Ctrl+Alt+Up/Down) and adjacent-field buttons/shortcuts (Ctrl+Alt+Left/Right). Field order uses WritingNavigation; first/last printed fragments use original source offsets. The existing latest-snapshot gate and prepared destination swap are reused. Empty/nonprinting destination fields do not silently disappear or create synthetic publication geometry: the overlay remains open and reports the continuous-editor route. No cross-part or automatic page-gap focus traversal yet. Regression assertions cover boundary, missing and gap targets and field-specific fragment endpoints. Windows native focus, shortcut/IME and DPI verification still required. No schema change.
 
 ## Storage format 9 (development)
 

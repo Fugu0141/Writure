@@ -84,5 +84,11 @@ public sealed class PageFragmentNavigationTests
         Assert.Equal(3, PageFragmentNavigation.Adjacent(pages, id, field, 0, false)!.PageIndex);
         Assert.Equal(0, PageFragmentNavigation.Adjacent(pages, id, field, 3, true)!.PageIndex);
         Assert.Null(PageFragmentNavigation.Adjacent(pages, id, other, 2, false));
+        Assert.Equal(0, PageFragmentNavigation.Endpoint(pages, id, field, false)!.PageIndex);
+        var end = PageFragmentNavigation.Endpoint(pages, id, field, true)!;
+        Assert.Equal(3, end.PageIndex);
+        Assert.Equal(4, end.Text.Start);
+        Assert.Equal(2, PageFragmentNavigation.Endpoint(pages, id, other, true)!.PageIndex);
+        Assert.Null(PageFragmentNavigation.Endpoint(pages, id, Guid.NewGuid(), false));
     }
 }

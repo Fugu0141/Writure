@@ -31,6 +31,15 @@ public static class PageFragmentNavigation
         return next is null ? null : new(next.Page, new(partId, fieldId, reverse ? next.End : next.Start, ""));
     }
 
+    public static PageFragmentTarget? Endpoint(ImmutableArray<PageLayout> pages, Guid partId, Guid? fieldId,
+        bool end)
+    {
+        var fragments = Fragments(pages, partId, fieldId);
+        var fragment = end ? fragments.LastOrDefault() : fragments.FirstOrDefault();
+        return fragment is null ? null : new(fragment.Page,
+            new(partId, fieldId, end ? fragment.End : fragment.Start, ""));
+    }
+
     public static PageFragmentTarget? AtCaret(ImmutableArray<PageLayout> pages, Guid partId, Guid? fieldId,
         int caret, int preferredPage)
     {
