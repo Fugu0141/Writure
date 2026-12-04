@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using SkiaSharp;
 using Writure.Core.Layout;
+using Writure.Core.Editing;
 using Writure.Core.IL;
 using Writure.Core.Model;
 using Writure.Core.Ports;
