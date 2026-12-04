@@ -75,7 +75,7 @@ public sealed class EditorWindow : Window
         _session = new DocumentSession(lease.Snapshot);
         _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels,
             BeginPageEdit, ApplyPageEdit, FinishPageEdit, active => _surface.IsEnabled = !active, InsertFromPaperAsync,
-            BeginPaperGap, ApplyPaperGap, ApplyPaperGapField, ConvertPaperGap, CompletePaperGap, FinishPaperGap);
+            BeginPaperGap, ApplyPaperGap, ApplyPaperGapField, ConvertPaperGap, CompletePaperGap, FinishPaperGap, CommitPaperFlow);
         _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
@@ -112,6 +112,7 @@ public sealed class EditorWindow : Window
         _ilToggle.Click += (_, _) =>
         {
             CancelDrag();
+            _pageInspector.SetIlEnabled(_ilToggle.IsChecked == true);
             RefreshPageGuides();
             _status.Text = _ilToggle.IsChecked == true
                 ? "IL ON：流し込みパーツをドラッグして並べ替えます。"
@@ -240,7 +241,7 @@ public sealed class EditorWindow : Window
         _pageInspector.SetPresentation(central);
         _pageInspector.SetOpen(central || inspectorOpen, _session.Snapshot, _selected);
         _status.Text = central
-            ? "組版紙面モード：文字をクリックして編集。新規パーツやIL操作は連続編集画面で行えます。"
+            ? "組版紙面モード：文字をクリックして編集。IL ON時は右余白のハンドルで同一ページ内を移動できます。"
             : "連続編集モード";
     }
 
@@ -715,6 +716,20 @@ public sealed class EditorWindow : Window
         UpdateState();
     }
 
+    private void CommitPaperFlow(ProjectSnapshot snapshot, Guid id, ImmutableArray<Guid> order)
+    {
+        FlushInputs();
+        if (_ilToggle.IsChecked != true || !ReferenceEquals(snapshot, _session.Snapshot))
+            throw new InvalidOperationException("文書またはIL設定が変更されました。");
+        _session.ReorderFlow(snapshot.Revision, order);
+        try { RenderParts(id, false); _discardButton.IsVisible = false; }
+        catch (Exception ex)
+        {
+            _status.Text = "配置は確定済みですが表示更新に失敗しました: " + ex.Message;
+            UpdateState();
+        }
+    }
+
     private void FinishPaperGap(PaperGapDraft draft)
     {
         RenderParts(draft.PartId ?? _selected, false);
@@ -1046,6 +1061,11 @@ public sealed class EditorWindow : Window
 
     private void OnShortcut(object? sender, KeyEventArgs e)
     {
+        if (_pageInspector.IsDragging)
+        {
+            if (e.Key == Key.Escape) { _pageInspector.CancelPaperDrag(); e.Handled = true; }
+            return;
+        }
         if (_pageInspector.IsEditing) return; // native overlay editing and IME own keys
         if (_dragPointer is not null)
         {

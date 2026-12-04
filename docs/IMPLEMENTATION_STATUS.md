@@ -1,4 +1,4 @@
-# Checkpoint 09n — explicit keyboard and field navigation on paper
+# Checkpoint 09o — initial physical-page IL flow drag
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -172,6 +172,10 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 ## Explicit keyboard and field navigation on paper (Checkpoint 09n)
 
 09m CI runs 47236717310 and 47236705864 were in progress at inspection. Paper gap completion now supports the same Ctrl+Alt+Up/Down/Enter chord as continuous editing. Native template inputs support Ctrl+Alt+Left/Right between fields of the same logical part; the existing controls remain mounted and ordinary input is not intercepted. Existing page range overlays support explicit fragment shortcuts (Ctrl+Alt+Up/Down) and adjacent-field buttons/shortcuts (Ctrl+Alt+Left/Right). Field order uses WritingNavigation; first/last printed fragments use original source offsets. The existing latest-snapshot gate and prepared destination swap are reused. Empty/nonprinting destination fields do not silently disappear or create synthetic publication geometry: the overlay remains open and reports the continuous-editor route. No cross-part or automatic page-gap focus traversal yet. Regression assertions cover boundary, missing and gap targets and field-specific fragment endpoints. Windows native focus, shortcut/IME and DPI verification still required. No schema change.
+
+## Initial physical-page IL flow drag (Checkpoint 09o)
+
+09m was still running and 09n push run 47236946460 queued at inspection. In central paper mode with IL ON, right-margin handles support drag of contiguous fully drawn flowing parts whose two logical boundaries are on the same page. PageFlowDrag reuses FlowDrag with variable block heights and reconstructs a complete flow permutation; fixed overlays, split parts and nonprinting inputs are not guessed or crossed. Transient numbered destination frames update as the pointer moves while the printed bitmap stays frozen. Release commits one existing ReorderFlow transaction only against the exact current snapshot; Esc, capture loss, resize, mode change and stale snapshots discard the transient order. The final page is reflowed through normal publication. No storage changes. This is a conservative first stage, not live content rearrangement, cross-page dragging or IL OFF paper placement. Windows pointer/focus/DPI tests and CI pending.
 
 ## Storage format 9 (development)
 
