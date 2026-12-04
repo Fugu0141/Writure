@@ -43,9 +43,11 @@ internal sealed class PageInspector : Border, IDisposable
     private PageFreeDrag? _freeDrag;
     private IPointer? _paperDragPointer;
     private PageFlowDrag? _paperDrag;
+    private PageSpatialDrag? _spatialDrag;
+    private Bitmap? _dragBitmap;
     private PageImageTransform? _dragTransform;
     private bool _ilEnabled = true;
-    public bool IsDragging => _paperDrag is not null || _freeDrag is not null;
+    public bool IsDragging => _paperDrag is not null || _freeDrag is not null || _spatialDrag is not null;
     private PaperGapOverlay? _gapOverlay;
     private readonly Canvas _editLayer = new() { ClipToBounds = true };
     private readonly CheckBox _editMode = new() { Content = "紙面編集（試作）" };
@@ -571,7 +573,9 @@ internal sealed class PageInspector : Border, IDisposable
                 _bitmap.PixelSize.Height, PreparedPublication.PreviewPixelsPerPoint) is not { } transform) return;
         var x = transform.OffsetX + _image.Bounds.X - _gapLayer.Bounds.X;
         var margin = page.Paper.Margin * transform.Scale;
-        // Keep controls inside the left paper margin, not over printed words.
+        // Spatial grips are attached to actual roots rather than the margin.
+        if (_ilEnabled && snapshot.SpatialFlow) AddSpatialHandles(snapshot, page, transform);
+        // Keep the other controls inside the paper margin.
         if (margin < 24) return;
         var lastY = double.NegativeInfinity;
         foreach (var gap in (page.FlowGaps.IsDefault ? ImmutableArray<FlowGap>.Empty : page.FlowGaps).OrderBy(g => g.Y))
@@ -597,6 +601,61 @@ internal sealed class PageInspector : Border, IDisposable
         }
         if (_ilEnabled && !snapshot.SpatialFlow) AddFlowHandles(snapshot, page, transform);
         else if (!_ilEnabled) AddFreeHandles(snapshot, page, transform);
+    }
+
+    private void AddSpatialHandles(ProjectSnapshot snapshot, PageLayout page, PageImageTransform transform)
+    {
+        if (page.Roots.IsDefaultOrEmpty) return;
+        foreach (var root in page.Roots)
+        {
+            if (PageSpatialDrag.Group(snapshot, page, root.PartId).Length < 2) continue;
+            var box = transform.ToView(root.Bounds);
+            if (box.Width < 12 || box.Height < 12) continue;
+            var grip = new Border { Width = Math.Min(20, box.Width), Height = Math.Min(18, box.Height),
+                Background = Brushes.SteelBlue, Opacity = 0.9,
+                Child = new TextBlock { Text = "✥", Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+            ToolTip.SetTip(grip, "二次元IL：このパーツを持ち、他の占有域へ移動（Escで取消）");
+            Canvas.SetLeft(grip, box.X + box.Width - grip.Width + _image.Bounds.X - _gapLayer.Bounds.X);
+            Canvas.SetTop(grip, box.Y + _image.Bounds.Y - _gapLayer.Bounds.Y);
+            grip.PointerPressed += (_, e) => BeginSpatialDrag(snapshot, page, root.PartId, transform, e);
+            _gapLayer.Children.Add(grip);
+        }
+    }
+
+    private void BeginSpatialDrag(ProjectSnapshot snapshot, PageLayout page, Guid id,
+        PageImageTransform transform, PointerPressedEventArgs e)
+    {
+        if (!_central || !_ilEnabled || IsEditing || _inserting || !IsCurrent ||
+            !ReferenceEquals(snapshot, _rendered) || _publication is null ||
+            !e.GetCurrentPoint(_pageSurface).Properties.IsLeftButtonPressed) return;
+        try
+        {
+            var position = e.GetPosition(_image);
+            _spatialDrag = new PageSpatialDrag(snapshot, page, id, transform.ToPaper(position.X, position.Y));
+            StartPaperCapture(e, transform);
+            DrawSpatialDrag();
+            e.Handled = true;
+        }
+        catch (Exception ex) { CancelPaperDrag(); _status.Text = "二次元ILを開始できません: " + ex.Message; }
+    }
+
+    private void DrawSpatialDrag()
+    {
+        if (_spatialDrag is not { } drag || _dragTransform is not { } transform || _publication is null) return;
+        using var png = new MemoryStream(_publication.RenderLayout(drag.Preview));
+        var replacement = new Bitmap(png);
+        var old = _dragBitmap; _dragBitmap = replacement;
+        _image.Source = replacement; old?.Dispose();
+        _dragPreview.Children.Clear();
+        var root = drag.Preview.Roots.Single(r => r.PartId == drag.DraggedId);
+        var box = transform.ToView(root.Bounds);
+        var outline = new Border { Width = box.Width, Height = box.Height,
+            BorderBrush = Brushes.SteelBlue, BorderThickness = new Thickness(2) };
+        Canvas.SetLeft(outline, box.X + _image.Bounds.X - _dragPreview.Bounds.X);
+        Canvas.SetTop(outline, box.Y + _image.Bounds.Y - _dragPreview.Bounds.Y);
+        _dragPreview.Children.Add(outline);
+        _status.Text = "二次元IL：仮組版（未確定）";
     }
 
     private void AddFlowHandles(ProjectSnapshot snapshot, PageLayout page, PageImageTransform transform)
@@ -740,7 +799,9 @@ internal sealed class PageInspector : Border, IDisposable
         {
             var position = e.GetPosition(_image);
             var point = transform.ToPaper(position.X, position.Y);
-            if (_paperDrag is { } drag && drag.Move(point.Y)) DrawPaperDrag();
+            if (_spatialDrag is { } spatial && _publication is { } publication &&
+                spatial.Move(point, order => publication.ArrangeFlowPreview(order, _page))) DrawSpatialDrag();
+            else if (_paperDrag is { } drag && drag.Move(point.Y)) DrawPaperDrag();
             else if (_freeDrag is { } free && free.Move(point)) DrawFreeDrag();
         }
         catch (Exception ex) { CancelPaperDrag(); _status.Text = "移動を中止しました: " + ex.Message; }
@@ -754,14 +815,18 @@ internal sealed class PageInspector : Border, IDisposable
         {
             var position = e.GetPosition(_image);
             var point = transform.ToPaper(position.X, position.Y);
-            var flow = _paperDrag; var free = _freeDrag;
+            var flow = _paperDrag; var free = _freeDrag; var spatial = _spatialDrag;
             flow?.Move(point.Y); free?.Move(point);
-            var valid = IsCurrent && (flow is not null
-                ? _ilEnabled && ReferenceEquals(flow.Snapshot, _rendered)
+            if (spatial is not null && _publication is { } publication)
+                spatial.Move(point, order => publication.ArrangeFlowPreview(order, _page));
+            var valid = IsCurrent && (spatial is not null
+                ? _ilEnabled && ReferenceEquals(spatial.Snapshot, _rendered)
+                : flow is not null ? _ilEnabled && ReferenceEquals(flow.Snapshot, _rendered)
                 : free is not null && !_ilEnabled && ReferenceEquals(free.Snapshot, _rendered));
             ClearPaperDrag();
             if (!valid) throw new InvalidOperationException("紙面が変更されました。");
-            if (flow is { Changed: true }) _commitFlow(flow.Snapshot, flow.DraggedId, flow.Order);
+            if (spatial is { Changed: true }) _commitFlow(spatial.Snapshot, spatial.DraggedId, spatial.Order);
+            else if (flow is { Changed: true }) _commitFlow(flow.Snapshot, flow.DraggedId, flow.Order);
             else if (free is { Changed: true }) _commitFree(free.Snapshot, free.PartId, free.Candidate);
             if (IsCurrent) UpdateNavigation();
         }
@@ -773,7 +838,11 @@ internal sealed class PageInspector : Border, IDisposable
     {
         if (!IsDragging) return;
         var pointer = _paperDragPointer;
-        _freeDrag = null; _paperDrag = null; _paperDragPointer = null; _dragTransform = null;
+        _freeDrag = null; _paperDrag = null; _spatialDrag = null; _paperDragPointer = null; _dragTransform = null;
+        if (_dragBitmap is { } transient)
+        {
+            _dragBitmap = null; _image.Source = _bitmap; transient.Dispose();
+        }
         _dragPreview.Children.Clear();
         _insertion.IsEnabled = true; _links.IsEnabled = true;
         if (pointer?.Captured == _pageSurface) pointer.Capture(null);

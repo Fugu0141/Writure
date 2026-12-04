@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using SkiaSharp;
 using Writure.Core.Layout;
+using Writure.Core.IL;
 using Writure.Core.Model;
 using Writure.Core.Ports;
 using Writure.Infrastructure.Graphics;
@@ -12,6 +13,7 @@ namespace Writure.Infrastructure.Publishing;
 public sealed class PreparedPublication : IDisposable
 {
     private readonly SkiaTextBackend _backend;
+    private readonly ProjectSnapshot _snapshot;
     private bool _disposed;
     public ImmutableArray<PageLayout> Pages { get; }
     public PageLayout Page => Pages[0];
@@ -22,7 +24,7 @@ public sealed class PreparedPublication : IDisposable
 
     private PreparedPublication(ProjectSnapshot snapshot, ImmutableArray<PageLayout> pages, SkiaTextBackend backend)
     {
-        Pages = pages; Revision = snapshot.Revision; ProjectId = snapshot.ProjectId; _backend = backend;
+        Pages = pages; Revision = snapshot.Revision; ProjectId = snapshot.ProjectId; _backend = backend; _snapshot = snapshot;
     }
 
     public static PreparedPublication Create(ProjectSnapshot snapshot, IImageAssets? assets = null)
@@ -42,7 +44,23 @@ public sealed class PreparedPublication : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (pageIndex < 0 || pageIndex >= Pages.Length) throw new ArgumentOutOfRangeException(nameof(pageIndex));
-        var page = Pages[pageIndex];
+        return RenderLayout(Pages[pageIndex]);
+    }
+
+    // Only a permutation of the original snapshot is allowed. Reuse its exact
+    // measured fonts/images; no document or published page is mutated.
+    public PageLayout? ArrangeFlowPreview(ImmutableArray<Guid> order, int pageIndex)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var candidate = FlowPermutation.Apply(_snapshot, order);
+        var result = new PaginatedLayout(_backend).Arrange(candidate, PaperSize.A4);
+        return result.IsSuccess && pageIndex >= 0 && pageIndex < result.Pages.Length
+            ? result.Pages[pageIndex] : null;
+    }
+
+    public byte[] RenderLayout(PageLayout page)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         const double scale = PreviewPixelsPerPoint;
         using var bitmap = new SKBitmap((int)Math.Ceiling(page.Paper.Width * scale),
             (int)Math.Ceiling(page.Paper.Height * scale));

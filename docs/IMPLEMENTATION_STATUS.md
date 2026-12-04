@@ -1,4 +1,4 @@
-# Checkpoint 09q — variable-size horizontal flow foundation
+# Checkpoint 09r — rectangular path-based IL and live preview
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -184,6 +184,10 @@ IL OFF exposes right-margin handles for complete single-page roots, including fi
 ## Variable-size horizontal flow foundation (Checkpoint 09q)
 
 09n push and 09o PR CI succeeded at inspection; 09p remains unverified. User clarified that IL must support independent widths and heights, not vertical-only reordering. Requirements v0.7, basic design v0.3 and release plan now require two-dimensional dynamic arrangement. Explicit document setting SpatialFlow enables deterministic left-to-right shelf rows for complete templates, preserving measured root sizes; wrapping starts a new row whose height is the tallest root. Standard text, split templates and fixed overlays use the existing layout path; fixed overlays never consume shelf space. Intermediate row gaps use the logical insertion selector; physical markers remain row boundaries. Legacy vertical documents remain unchanged until explicit activation; the IL switch does not change layout mode. The toolbar setting is undoable and validates publication before committing. Current vertical paper IL handles are hidden in spatial mode pending 09r rectangle-based drag; free placement remains available. This is a foundation, not completed two-dimensional IL. Native continuous view is still a logical editor, not the spatial projection. CI and Windows validation pending.
+
+## Rectangular path-based IL and live preview (Checkpoint 09r)
+
+With SpatialFlow enabled, each complete eligible root receives its own grip at its actual rectangle rather than a common-width row. PageSpatialDrag tracks the pointer segment, swaps the held logical ID with intersected roots in path order, recalculates the candidate page after each accepted exchange and limits repeated crossings per event. Only contiguous complete flowing roots on the current page are eligible; invisible inputs, fixed overlays and split roots are barriers. Candidates which move an eligible root off the current page or change its width/height are rejected. FlowPermutation is shared with DocumentSession.ReorderFlow, so preview and one-transaction commit use the same ordering. PreparedPublication reuses its existing font/image backend for candidate layout and draws actual content to a transient bitmap; cancellation restores the original bitmap, and commit uses the existing snapshot gate and history. This is row-based two-dimensional arrangement, not arbitrary hole-filling or cross-page dragging. The synchronous reflow per accepted crossing needs profiling and optimization; the pointer (not the held rectangle's swept area) drives collisions. Legacy vertical mode remains available. No new storage change; CI and manual Windows tests pending.
 
 ## Storage format 10 (development)
 

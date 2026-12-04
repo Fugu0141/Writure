@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Writure.Core.Input;
+using Writure.Core.IL;
 using Writure.Core.Model;
 using Writure.Core.Templates;
 
@@ -152,12 +153,7 @@ public sealed class DocumentSession
     {
         if (expectedRevision != Snapshot.Revision)
             throw new InvalidOperationException("Document changed during drag.");
-        var flow = Snapshot.Parts.Where(p => p.Placement is null).ToDictionary(p => p.Id);
-        if (order.IsDefault || order.Length != flow.Count ||
-            order.Distinct().Count() != order.Length || order.Any(id => !flow.ContainsKey(id)))
-            throw new ArgumentException("Invalid flow permutation.", nameof(order));
-        var next = 0;
-        Apply(Snapshot.Parts.Select(p => p.Placement is null ? flow[order[next++]] : p).ToImmutableArray());
+        Apply(FlowPermutation.Apply(Snapshot, order).Parts);
     }
 
     public void SetSpatialFlow(bool enabled) => ApplySnapshot(Snapshot with { SpatialFlow = enabled });
