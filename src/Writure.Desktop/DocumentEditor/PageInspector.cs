@@ -933,9 +933,9 @@ internal sealed class PageInspector : Border, IDisposable
                 spatial.Move(point, order => publication.ArrangeFlowPreview(order, _page))) DrawSpatialDrag();
             else if (_paperDrag is { } drag && drag.Move(point.Y)) DrawPaperDrag();
             else if (_freeDrag is { } free && free.Move(point)) DrawFreeDrag();
-            else if (_resizeDrag is { } resize && _publication is { } publication)
+            else if (_resizeDrag is { } resize && _publication is { } resizePublication)
             {
-                if (resize.Move(point, bounds => ValidateResize(resize, bounds, publication))) DrawResizeDrag();
+                if (resize.Move(point, bounds => ValidateResize(resize, bounds, resizePublication))) DrawResizeDrag();
                 else if (resize.Diagnostic is { } diagnostic) _status.Text = "リサイズできません: " + diagnostic;
                 else _status.Text = $"リサイズ候補: {resize.Candidate.Width:0.#} × {resize.Candidate.Height:0.#} pt";
             }

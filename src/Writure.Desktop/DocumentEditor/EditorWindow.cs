@@ -686,6 +686,23 @@ public sealed class EditorWindow : Window
         }
     }
 
+    private void CommitPaperResize(ProjectSnapshot snapshot, Guid id, InstanceSize size, FixedPlacement? placement)
+    {
+        FlushInputs();
+        if (!ReferenceEquals(snapshot, _session.Snapshot))
+            throw new InvalidOperationException("文書が変更されました。最新の紙面からやり直してください。");
+        var proposed = DocumentSession.ProposeInstanceGeometry(snapshot, id, size, placement);
+        // Verify the complete publication before committing the one undoable edit.
+        using (PreparedPublication.Create(proposed, _lease)) { }
+        _session.SetInstanceGeometry(snapshot, id, size, placement);
+        try { RenderParts(id, false); _discardButton.IsVisible = false; }
+        catch (Exception ex)
+        {
+            _status.Text = "寸法は確定済みですが表示更新に失敗しました: " + ex.Message;
+            UpdateState();
+        }
+    }
+
     private PaperGapDraft BeginPaperGap(ProjectSnapshot snapshot, Guid? after)
     {
         CancelDrag(); FlushInputs();
