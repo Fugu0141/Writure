@@ -197,7 +197,15 @@ User clarified that IL is a manual layout assistant rather than a fully automati
 
 IL_SPECIFICATION.md consolidates requirements, local assistance, constraints and test plan. 09q CI failed on Windows/macOS because ChangedManifestPreventsSave wrote 109 but expected 99; now mutates the JSON property and checks the exact unchanged file. 09r also failed; full cause not independently confirmed. CI rerun pending.
 
-## Storage format 10 (development)
+## Instance geometry (Checkpoint 09s)
+
+InstanceSize persists optional nominal dimensions for template instances. InstanceGeometry projects a temporary template with stable IDs, fits a single image preserving aspect ratio, adjusts a single text field's bounds, and rejects complex shrinking that violates child bounds. Layout and continuous canvas use this projection. Requested width caps automatic width; height can grow by existing rules. DocumentSession provides a pure proposal and snapshot-checked undoable commit; no resize UI or local assistance yet. Format 11 adds optional Size; old formats default to null; recovery 9/10 retained. Fixed placement must be at least the effective nominal root. CI pending.
+
+## Storage format 11 (development)
+
+Format 11 adds optional instance Size. Formats 1–10 default to null; older binaries reject 11.
+
+## Storage format 10 (historical)
 
 Format 10 adds the document-level SpatialFlow boolean. Formats 1–9 default to false, preserving vertical layout; explicit save writes 10. Older binaries reject format 10. Version 9 recovery drafts remain readable if they do not enable spatial flow.
 

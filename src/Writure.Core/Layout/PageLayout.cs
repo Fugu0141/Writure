@@ -161,14 +161,15 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
             }
             if (part.Template is { } reference)
             {
-                var definition = snapshot.GetTemplate(reference);
+                var definition = snapshot.GetInstanceTemplate(part);
                 MeasuredTemplate measured;
                 try
                 {
                     var splittable = fixedPosition is null &&
                         definition.Elements.Any(e => e.Sizing is TextSizing.WrapGrow or TextSizing.FreeWidth);
                     measured = new TemplateSizing(measurer).Resolve(definition,
-                        element => definition.ResolveText(element, part), availableWidth,
+                        element => definition.ResolveText(element, part),
+                        part.Size is null ? availableWidth : Math.Min(availableWidth, definition.Width),
                         fixedPosition is not null ? bottom - y :
                         splittable ? printableHeight * pageLimit : printableHeight);
                     if (measured.Height > printableHeight + epsilon && splittable)

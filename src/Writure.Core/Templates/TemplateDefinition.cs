@@ -103,7 +103,8 @@ public sealed record TemplateDefinition(Guid Id, int Version, string Name,
             fields.Select(f => f.ElementId).Distinct().Count() != fields.Length ||
             !fields.Select(f => f.ElementId).ToHashSet().SetEquals(Elements.Where(e => e.IsField).Select(e => e.Id)))
             throw new InvalidDataException("自作パーツの入力欄データが不正です。");
-        if (part.Placement is { } p && Math.Abs(p.Width - Width) > 0.00001)
-            throw new InvalidDataException("自作パーツの自由配置幅はルート幅と一致する必要があります。");
+        var effective = InstanceGeometry.Resolve(this, part.Size);
+        if (part.Placement is { } p && p.Width + 0.00001 < effective.Width)
+            throw new InvalidDataException("自作パーツの自由配置幅がルート幅より小さいです。");
     }
 }

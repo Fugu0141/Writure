@@ -156,6 +156,23 @@ public sealed class DocumentSession
         Apply(FlowPermutation.Apply(Snapshot, order).Parts);
     }
 
+    public static ProjectSnapshot ProposeInstanceSize(ProjectSnapshot snapshot, Guid id, InstanceSize? size)
+    {
+        var part = snapshot.Parts.FirstOrDefault(p => p.Id == id) ?? throw new ArgumentException("Unknown document part.");
+        if (part.Template is null) throw new InvalidOperationException("現在は自作パーツの個別寸法に対応しています。");
+        var effective = InstanceGeometry.Resolve(snapshot.GetTemplate(part.Template), size);
+        var placement = part.Placement is { } p ? p with { Width = effective.Width } : null;
+        var proposed = snapshot with { Parts = snapshot.Parts.SetItem(snapshot.Parts.IndexOf(part), part with { Size = size, Placement = placement }) };
+        proposed.Validate();
+        return proposed;
+    }
+
+    public void SetInstanceSize(ProjectSnapshot expected, Guid id, InstanceSize? size)
+    {
+        if (!ReferenceEquals(expected, Snapshot)) throw new InvalidOperationException("Document changed during resize.");
+        ApplySnapshot(ProposeInstanceSize(Snapshot, id, size));
+    }
+
     public void SetSpatialFlow(bool enabled) => ApplySnapshot(Snapshot with { SpatialFlow = enabled });
 
     public void SetPlacement(long expectedRevision, Guid id, FixedPlacement? placement)

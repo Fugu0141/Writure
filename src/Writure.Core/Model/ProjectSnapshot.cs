@@ -20,14 +20,23 @@ public sealed record FixedPlacement(double X, double Y, double Width, int PageIn
     }
 }
 
+public sealed record InstanceSize(double Width, double Height)
+{
+    public void Validate()
+    {
+        if (!double.IsFinite(Width) || !double.IsFinite(Height) || Width <= 0 || Height <= 0 || Width > 480 || Height > 720)
+            throw new InvalidDataException("インスタンスの寸法が不正です。");
+    }
+}
+
 public sealed record DocumentPart(Guid Id, PartKind Kind, string Text, FixedPlacement? Placement = null, TemplateReference? Template = null,
-    ImmutableArray<FieldValue>? FieldValues = null)
+    ImmutableArray<FieldValue>? FieldValues = null, InstanceSize? Size = null)
 {
     public static DocumentPart Create(PartKind kind = PartKind.Body, string text = "") =>
         new(Guid.NewGuid(), kind, text);
 
     public bool ContentEquals(DocumentPart other) => Id == other.Id && Kind == other.Kind &&
-        Text == other.Text && Placement == other.Placement && Template == other.Template &&
+        Text == other.Text && Placement == other.Placement && Template == other.Template && Size == other.Size &&
         (FieldValues is { } values ? other.FieldValues is { } rhs && values.SequenceEqual(rhs)
             : other.FieldValues is null);
 }
@@ -45,6 +54,9 @@ public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
     public TemplateDefinition GetTemplate(TemplateReference reference) =>
         Definitions.FirstOrDefault(t => t.Id == reference.Id && t.Version == reference.Version)
         ?? throw new InvalidDataException("参照先のパーツ定義がありません。");
+
+    public TemplateDefinition GetInstanceTemplate(DocumentPart part) =>
+        InstanceGeometry.Resolve(GetTemplate(part.Template ?? throw new ArgumentException("Not a template instance.")), part.Size);
 
     public static ProjectSnapshot Create(string name)
     {
@@ -83,7 +95,7 @@ public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
                 throw new InvalidDataException("Invalid or duplicate document part.");
             part.Placement?.Validate();
             if (part.Template is { } reference) GetTemplate(reference).ValidateInstance(part);
-            else if (part.FieldValues is not null) throw new InvalidDataException("Unexpected field values.");
+            else if (part.FieldValues is not null || part.Size is not null) throw new InvalidDataException("Unexpected template instance data.");
         }
     }
 

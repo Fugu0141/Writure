@@ -40,7 +40,8 @@ public static class TemplateVersions
         var retained = fields.Select(f => f.ElementId).ToHashSet();
         if (values.Any(v => !retained.Contains(v.Key) && v.Value.Length != 0))
             throw new InvalidOperationException("入力済みの欄が削除または固定文字に変更されています。内容を退避してから反映してください。");
-        if (part.Placement is { } fixedPlacement && Math.Abs(fixedPlacement.Width - latest.Width) > 0.00001)
+        var effective = InstanceGeometry.Resolve(latest, part.Size);
+        if (part.Placement is { } fixedPlacement && Math.Abs(fixedPlacement.Width - effective.Width) > 0.00001)
             throw new InvalidOperationException("自由配置パーツの幅が変わります。先に流し込みに戻してください。");
         var result = part with
         {

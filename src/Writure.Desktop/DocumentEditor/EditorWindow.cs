@@ -277,7 +277,7 @@ public sealed class EditorWindow : Window
                 Control input;
                 if (part.Template is { } reference)
                 {
-                    var definition = _session.Snapshot.GetTemplate(reference);
+                    var definition = _session.Snapshot.GetInstanceTemplate(part);
                     var canvas = TemplateCanvas.Create(definition, e => definition.ResolveText(e, part),
                         e => CreateFieldInput(part, definition, e), _imageCache.Get);
                     _templateCanvases.Add(id, canvas);
@@ -459,7 +459,7 @@ public sealed class EditorWindow : Window
             }
             else
             {
-                var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetTemplate(reference).Width : 180);
+                var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetInstanceTemplate(part).Width : 180);
                 _freeCandidate = FreePlacement.FromSurface(PaperSize.A4,
                     (point.X - _grabOffset.X + 26) / DipPerPoint,
                     (point.Y - _grabOffset.Y) / DipPerPoint, width);
@@ -619,7 +619,7 @@ public sealed class EditorWindow : Window
         if (!int.TryParse(_placementPage.Text, out var page) || page < 1 || page > FixedPlacement.MaxPageCount)
             throw new ArgumentException("配置先ページは1〜2000で指定してください。");
         var part = _session.Snapshot.Parts.First(p => p.Id == id);
-        var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetTemplate(reference).Width : 180);
+        var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetInstanceTemplate(part).Width : 180);
         var placement = FreePlacement.Clamp(PaperSize.A4, part.Placement?.X ?? 0, part.Placement?.Y ?? 0, width, page - 1);
         _session.SetPlacement(_session.Snapshot.Revision, id, placement);
         RenderParts(id, false);
@@ -877,13 +877,13 @@ public sealed class EditorWindow : Window
     {
         if (!_templateCanvases.TryGetValue(id, out var canvas)) return;
         var part = _session.Snapshot.Parts.First(p => p.Id == id);
-        var definition = _session.Snapshot.GetTemplate(part.Template!);
+        var definition = _session.Snapshot.GetInstanceTemplate(part);
         var paper = PaperSize.A4;
         var width = part.Placement?.Width ?? paper.Width - 2 * paper.Margin;
         var height = paper.Height - 2 * paper.Margin - (part.Placement?.Y ?? 0);
         if (part.Placement is null && definition.Elements.Any(e => e.Sizing is TextSizing.WrapGrow or TextSizing.FreeWidth))
             height *= PaginatedLayout.DefaultPageLimit;
-        var diagnostic = TemplateCanvas.ApplySizing(canvas, definition, e => definition.ResolveText(e, part), width, height);
+        var diagnostic = TemplateCanvas.ApplySizing(canvas, definition, e => definition.ResolveText(e, part), part.Size is null ? width : Math.Min(width, definition.Width), height);
         if (diagnostic is null)
         {
             var hadError = _sizingDiagnostics.Remove(id);

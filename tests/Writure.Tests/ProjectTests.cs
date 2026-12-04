@@ -71,7 +71,7 @@ public sealed class ProjectTests : IDisposable
         }
         using var reopened = _store.Open(entry);
         Assert.True(reopened.Snapshot.SpatialFlow);
-        Assert.Contains("\"formatVersion\": 10", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 11", File.ReadAllText(entry));
     }
 
     [Fact]
@@ -167,7 +167,7 @@ public sealed class ProjectTests : IDisposable
         using var reopened = _store.Open(entry);
         Assert.Equal(oldText, reopened.Snapshot.Parts[0].Text);
         Assert.Equal(id, reopened.Snapshot.Parts[0].Id);
-        Assert.Contains("\"formatVersion\": 10", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 11", File.ReadAllText(entry));
         Assert.Equal(oldBytes, File.ReadAllText(oldDocument));
     }
 
@@ -226,7 +226,7 @@ public sealed class ProjectTests : IDisposable
         using var project = _store.Open(entry);
         Assert.Equal(new DocumentPart(partId, PartKind.Heading, "旧見出し"), project.Snapshot.Parts[0]);
         project.Save(project.Snapshot);
-        Assert.Contains("\"formatVersion\": 10", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 11", File.ReadAllText(entry));
         Assert.True(File.Exists(Path.Combine(documents, "document.json")));
     }
 
@@ -284,7 +284,7 @@ public sealed class ProjectTests : IDisposable
         }
         using var reopened = _store.Open(entry);
         Assert.Equal(partId, reopened.Snapshot.Parts[0].Id);
-        Assert.Contains("\"formatVersion\": 10", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 11", File.ReadAllText(entry));
         Assert.Equal(bytes, File.ReadAllText(original));
     }
 
@@ -365,7 +365,7 @@ public sealed class ProjectTests : IDisposable
         using var reopened = _store.Open(entry);
         Assert.Equal(0, reopened.Snapshot.Parts[0].Placement!.PageIndex);
         Assert.Equal(bytes, File.ReadAllText(original));
-        Assert.Contains("\"formatVersion\": 10", File.ReadAllText(entry));
+        Assert.Contains("\"formatVersion\": 11", File.ReadAllText(entry));
     }
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);
