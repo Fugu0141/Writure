@@ -1,0 +1,59 @@
+namespace Writure.Core.Layout;
+
+public readonly record struct PaperRect(double X, double Y, double Width, double Height);
+public sealed record PageInputRegion(PaperRect Bounds, TextStyle Style, int SourceStart, int SourceEnd)
+{
+    // All visible lines of this logical input on the specified page. The
+    // region is a projection only; it never becomes a stored text fragment.
+    public static PageInputRegion? Find(PageLayout page, ITextMeasurer measurer, Guid partId, Guid? fieldId)
+    {
+        var lines = page.Lines.Where(l => l.PartId == partId && l.Source is { } source &&
+            source.FieldId == fieldId && l.InputWidth is > 0).ToArray();
+        if (lines.Length == 0) return null;
+        var left = double.PositiveInfinity; var top = double.PositiveInfinity;
+        var right = double.NegativeInfinity; var bottom = double.NegativeInfinity;
+        var start = int.MaxValue; var end = 0;
+        foreach (var line in lines)
+        {
+            var extent = measurer.Measure(line.Text, line.Style);
+            var metrics = measurer.GetMetrics(line.Style);
+            var x = line.X + Math.Min(0, extent.Left);
+            left = Math.Min(left, x);
+            right = Math.Max(right, x + line.InputWidth!.Value);
+            top = Math.Min(top, line.Baseline - metrics.AboveBaseline);
+            bottom = Math.Max(bottom, line.Baseline + metrics.BelowBaseline);
+            start = Math.Min(start, line.Source!.Start);
+            var offsets = line.Source.CaretOffsets;
+            end = Math.Max(end, offsets.IsDefaultOrEmpty ? line.Source.Start : offsets[^1]);
+        }
+        if (!new[] { left, top, right, bottom }.All(double.IsFinite)) return null;
+        left = Math.Clamp(left, 0, page.Paper.Width);
+        right = Math.Clamp(right, 0, page.Paper.Width);
+        top = Math.Clamp(top, 0, page.Paper.Height);
+        bottom = Math.Clamp(bottom, 0, page.Paper.Height);
+        return right > left && bottom > top
+            ? new(new(left, top, right - left, bottom - top), lines[0].Style, start, end) : null;
+    }
+}
+
+// Same centered Uniform mapping for hit testing and overlay placement.
+// Scale includes the preview raster's rounded pixel dimensions.
+public readonly record struct PageImageTransform(double OffsetX, double OffsetY, double Scale)
+{
+    public static PageImageTransform? Create(double viewWidth, double viewHeight,
+        double pixelWidth, double pixelHeight, double pixelsPerPoint)
+    {
+        if (!new[] { viewWidth, viewHeight, pixelWidth, pixelHeight, pixelsPerPoint }
+            .All(v => double.IsFinite(v) && v > 0)) return null;
+        var pixelScale = Math.Min(viewWidth / pixelWidth, viewHeight / pixelHeight);
+        var scale = pixelScale * pixelsPerPoint;
+        if (!double.IsFinite(scale) || scale <= 0) return null;
+        return new((viewWidth - pixelWidth * pixelScale) / 2,
+            (viewHeight - pixelHeight * pixelScale) / 2, scale);
+    }
+
+    public PaperRect ToView(PaperRect rect) => new(OffsetX + rect.X * Scale, OffsetY + rect.Y * Scale,
+        rect.Width * Scale, rect.Height * Scale);
+
+    public PaperPoint ToPaper(double x, double y) => new((x - OffsetX) / Scale, (y - OffsetY) / Scale);
+}
