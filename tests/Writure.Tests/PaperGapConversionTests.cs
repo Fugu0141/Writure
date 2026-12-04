@@ -89,4 +89,56 @@ public sealed class PaperGapConversionTests
         Assert.Equal("Test", d.CurrentPart.FieldValues!.Value[0].Text);
         Assert.Equal("Text", d.CurrentPart.FieldValues!.Value[1].Text);
     }
+
+    [Fact]
+    public void CandidateExpansionUsesSameIdAndUndo()
+    {
+        var s = new DocumentSession(ProjectSnapshot.Create("Book"));
+        var t = Note(); s.RegisterTemplate(t);
+        var d = new PaperGapDraft(s.Snapshot, null);
+        d.Apply(s, "@N");
+        var id = d.PartId;
+        var candidate = Assert.Single(d.Suggest("@N", 2, 2, 2));
+        d.ApplyCandidate(s, candidate, "@N", 2, 2, 2);
+        Assert.Equal(id, d.CurrentPart!.Id);
+        Assert.Equal(t.Reference, d.CurrentPart.Template);
+        Assert.Empty(d.Suggest("@N", 2, 2, 2));
+        Assert.True(s.Undo());
+        Assert.Equal("@N", s.Snapshot.Parts[0].Text);
+    }
+
+    [Fact]
+    public void CandidateRejectsChangedTextSelectionCaretAndSnapshot()
+    {
+        var s = new DocumentSession(ProjectSnapshot.Create("Book"));
+        var d = new PaperGapDraft(s.Snapshot, null);
+        d.Apply(s, "#");
+        var candidate = Assert.Single(d.Suggest("#", 1, 1, 1));
+        var before = s.Snapshot;
+        Assert.Empty(d.Suggest("#", 0, 0, 0));
+        Assert.Empty(d.Suggest("#", 1, 0, 1));
+        Assert.Throws<InvalidOperationException>(() => d.ApplyCandidate(s, candidate, "#x", 2, 2, 2));
+        Assert.Throws<InvalidOperationException>(() => d.ApplyCandidate(s, candidate, "#", 0, 0, 0));
+        Assert.Throws<InvalidOperationException>(() => d.ApplyCandidate(s, candidate, "#", 1, 0, 1));
+        Assert.Same(before, s.Snapshot);
+        s.InsertAfter(d.PartId, PartKind.Body);
+        Assert.Throws<InvalidOperationException>(() => d.ApplyCandidate(s, candidate, "#", 1, 1, 1));
+    }
+
+    [Fact]
+    public void FieldNameCompletionRemainsLiteralUntilExplicitConversion()
+    {
+        var s = new DocumentSession(ProjectSnapshot.Create("Book"));
+        var t = Note(); s.RegisterTemplate(t);
+        var d = new PaperGapDraft(s.Snapshot, null);
+        var prefix = "@Note\nbo";
+        d.Apply(s, prefix);
+        var candidate = Assert.Single(d.Suggest(prefix, prefix.Length, prefix.Length, prefix.Length));
+        d.ApplyCandidate(s, candidate, prefix, prefix.Length, prefix.Length, prefix.Length);
+        Assert.Null(d.CurrentPart!.Template);
+        Assert.Equal("@Note\nbody << ", d.CurrentPart.Text);
+        d.Apply(s, d.CurrentPart.Text + "Value");
+        d.ConvertNamed(s);
+        Assert.Equal("Value", d.CurrentPart!.FieldValues!.Value[1].Text);
+    }
 }

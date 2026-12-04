@@ -7,6 +7,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Writure.Core.Layout;
 using Writure.Core.Editing;
+using Writure.Core.Input;
 using Writure.Core.Model;
 using Writure.Core.Ports;
 using Writure.Infrastructure.Publishing;
@@ -31,6 +32,7 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly Action<PaperGapDraft, string> _applyGap;
     private readonly Action<PaperGapDraft, Guid, string> _applyGapField;
     private readonly Action<PaperGapDraft> _convertGap;
+    private readonly Action<PaperGapDraft, InputCandidate, string, int, int, int> _completeGap;
     private readonly Action<PaperGapDraft> _finishGap;
     private readonly Canvas _gapLayer = new();
     private PaperGapOverlay? _gapOverlay;
@@ -70,12 +72,13 @@ internal sealed class PageInspector : Border, IDisposable
         Func<ProjectSnapshot, PageInsertionTarget, Task> insertPart,
         Func<ProjectSnapshot, Guid?, PaperGapDraft> beginGap, Action<PaperGapDraft, string> applyGap,
         Action<PaperGapDraft, Guid, string> applyGapField, Action<PaperGapDraft> convertGap,
+        Action<PaperGapDraft, InputCandidate, string, int, int, int> completeGap,
         Action<PaperGapDraft> finishGap)
     {
         _assets = assets; _jump = jump; _jumpText = jumpText; _layoutChanged = layoutChanged;
         _beginEdit = beginEdit; _applyEdit = applyEdit; _finishEdit = finishEdit; _editingChanged = editingChanged; _insertPart = insertPart;
         _beginGap = beginGap; _applyGap = applyGap; _finishGap = finishGap;
-        _applyGapField = applyGapField; _convertGap = convertGap;
+        _applyGapField = applyGapField; _convertGap = convertGap; _completeGap = completeGap;
         IsVisible = false; Padding = new Thickness(8);
         BorderThickness = new Thickness(1); BorderBrush = Brushes.Gray;
         var refresh = new Button { Content = "再組版" };
@@ -556,7 +559,7 @@ internal sealed class PageInspector : Border, IDisposable
         try
         {
             var draft = _beginGap(snapshot, gap.After);
-            var overlay = new PaperGapOverlay(draft, gap.Y, ChangeGap, ChangeGapField, ConvertGap, FinishGap, DiscardGap);
+            var overlay = new PaperGapOverlay(draft, gap.Y, ChangeGap, ChangeGapField, ConvertGap, CompleteGap, FinishGap, DiscardGap);
             _timer.Stop(); _gate.Invalidate();
             _gapOverlay = overlay;
             _editLayer.Children.Add(overlay); _editLayer.IsHitTestVisible = true;
@@ -626,6 +629,19 @@ internal sealed class PageInspector : Border, IDisposable
             FlushGap(overlay);
             if (overlay.Draft.CurrentPart?.Template is null) _convertGap(overlay.Draft);
             overlay.SyncFromDraft(); overlay.Accepted();
+        }
+        catch (Exception ex) { overlay.Report(ex.Message); }
+    }
+
+    private void CompleteGap(PaperGapOverlay overlay, InputCandidate candidate)
+    {
+        if (_gapOverlay != overlay) return;
+        try
+        {
+            // Never flush a changed prefix before applying a stale candidate.
+            _completeGap(overlay.Draft, candidate, overlay.Text, overlay.Caret,
+                overlay.SelectionStart, overlay.SelectionEnd);
+            overlay.SyncAfterCompletion(); overlay.Accepted();
         }
         catch (Exception ex) { overlay.Report(ex.Message); }
     }

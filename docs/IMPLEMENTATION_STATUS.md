@@ -1,4 +1,4 @@
-# Checkpoint 09l — shared trigger conversion in paper gap input
+# Checkpoint 09m — explicit paper gap input completion
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -164,6 +164,10 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 ## Shared trigger conversion in paper gap input (Checkpoint 09l)
 
 09k passed the three-OS desktop/test matrix and strict audit (run 47146665577; package was running at inspection). PaperGapDraft now delegates sequential body trigger conversion to DocumentSession.ReplacePartText(... interpretTrigger: true), preserving the same logical part ID. Initial pasted input is literal; unknown prefixes stay literal. The existing explicit NamedInput conversion handles complete pasted/shorthand/multi-field invocations. A heading conversion reuses the native TextBox, resetting its text/style once; a template conversion replaces it with native field inputs, keyed by stable field IDs and focused on the default/first field. Fields use literal edits, not trigger conversion. On ordinary typing and reflow controls remain mounted. Finish flushes the current input/fields, never the old converted prefix. Snapshot conflicts reject further edits. Invalid named syntax preserves the body. Tests cover heading undo, paste, unknown prefixes, custom and reassigned standard rules, named conversion, field isolation and stale snapshots. IME behavior during semantic conversion is not validated; exact WYSIWYG and paper IL remain open. No storage change.
+
+## Explicit paper gap input completion (Checkpoint 09m)
+
+09l CI run 47147257358 completed successfully. The native paper gap editor now offers an explicit input-candidates button, reusing Core InputCompletion for standard rules, template names and named field prefixes. Candidates require the native text to match the accepted snapshot, caret at the end and no selection. Applying revalidates snapshot identity and all candidate conditions; a stale candidate never flushes or rewrites pending native input. Expansion uses the existing session history and stable part ID; non-expanding field-name completion synchronizes the same native control and restores its caret. Candidate buttons clear on accepted changes or errors. Ordinary typing and layout refresh retain the native control. Tests cover expansion/undo, stale conditions and literal field-name completion. No additional automatic keyboard interception is introduced; Windows focus/IME behavior and paper IL remain pending. No storage change.
 
 ## Storage format 9 (development)
 

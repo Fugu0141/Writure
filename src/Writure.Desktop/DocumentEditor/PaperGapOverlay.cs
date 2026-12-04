@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Writure.Core.Editing;
+using Writure.Core.Input;
 using Writure.Core.Model;
 using Writure.Core.Templates;
 
@@ -24,6 +25,8 @@ internal sealed class PaperGapOverlay : Border
     private readonly Dictionary<Guid, TextBox> _fieldInputs = new();
     private readonly TextBlock _status = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DarkRed };
     private readonly Button _drop = new() { Content = "未反映入力を破棄して終了", IsVisible = false };
+    private readonly WrapPanel _candidates = new();
+    private readonly Button _suggest = new() { Content = "入力候補" };
     private readonly Button _convert = new() { Content = "名前付き入力を変換" };
     private readonly Action<PaperGapOverlay, Guid, string> _fieldChanged;
     private TemplateReference? _shownTemplate;
@@ -32,12 +35,16 @@ internal sealed class PaperGapOverlay : Border
     public PaperGapDraft Draft { get; }
     public double PaperY { get; }
     public string Text => _input.Text ?? "";
+    public int Caret => _input.CaretIndex;
+    public int SelectionStart => _input.SelectionStart;
+    public int SelectionEnd => _input.SelectionEnd;
     public bool ShowsTemplate => _shownTemplate is not null;
     public IEnumerable<(Guid Id, string Text)> FieldTexts =>
         _fieldInputs.Select(p => (p.Key, p.Value.Text ?? "")).ToArray();
 
     public PaperGapOverlay(PaperGapDraft draft, double paperY, Action<PaperGapOverlay> changed,
         Action<PaperGapOverlay, Guid, string> fieldChanged, Action<PaperGapOverlay> convert,
+        Action<PaperGapOverlay, InputCandidate> complete,
         Action<PaperGapOverlay> finish, Action<PaperGapOverlay> discard)
     {
         Draft = draft; PaperY = paperY; _fieldChanged = fieldChanged;
@@ -52,7 +59,21 @@ internal sealed class PaperGapOverlay : Border
         end.Click += (_, _) => finish(this);
         _drop.Click += (_, _) => discard(this);
         _convert.Click += (_, _) => convert(this);
-        actions.Children.Add(end); actions.Children.Add(_convert); actions.Children.Add(_drop);
+        _suggest.Click += (_, _) =>
+        {
+            _candidates.Children.Clear();
+            var candidates = Draft.Suggest(Text, Caret, SelectionStart, SelectionEnd);
+            if (candidates.IsEmpty)
+                _status.Text = "入力末尾にカーソルを置いてください。該当する候補がない場合もあります。";
+            foreach (var candidate in candidates)
+            {
+                var button = new Button { Content = candidate.Label };
+                button.Click += (_, _) => complete(this, candidate);
+                _candidates.Children.Add(button);
+            }
+        };
+        actions.Children.Add(end); actions.Children.Add(_convert); actions.Children.Add(_suggest); actions.Children.Add(_drop);
+        stack.Children.Add(_candidates);
         stack.Children.Add(actions); stack.Children.Add(_status);
         Child = new ScrollViewer { Content = stack };
         _input.TextChanged += (_, _) => { if (!_syncing && !ShowsTemplate) changed(this); };
@@ -100,6 +121,7 @@ internal sealed class PaperGapOverlay : Border
                 _shownTemplate = reference;
                 _heading.Text = definition.Name;
                 _convert.IsVisible = false;
+                _suggest.IsVisible = false;
                 if (fields.Length == 0)
                     _fields.Children.Add(new TextBlock { Text = "固定要素のみのパーツです。", Foreground = Brushes.Black });
                 else
@@ -123,6 +145,7 @@ internal sealed class PaperGapOverlay : Border
                 _input.FontSize = part.Kind == PartKind.Heading ? 26 : 16;
                 _input.FontWeight = part.Kind == PartKind.Heading ? FontWeight.Bold : FontWeight.Normal;
                 _convert.IsVisible = part.Kind == PartKind.Body;
+                _suggest.IsVisible = part.Kind == PartKind.Body;
                 _input.Text = part.Text;
                 _input.CaretIndex = part.Text.Length;
             }
@@ -130,11 +153,30 @@ internal sealed class PaperGapOverlay : Border
         finally { _syncing = false; }
     }
 
+    // A non-expanding field-name completion changes text without changing kind.
+    // Do not reset native text/caret during normal reflow or ordinary typing.
+    public void SyncAfterCompletion()
+    {
+        SyncFromDraft();
+        if (ShowsTemplate || Draft.CurrentPart is not { } part) return;
+        _syncing = true;
+        try
+        {
+            _input.Text = part.Text;
+            _input.Focus();
+            _input.CaretIndex = part.Text.Length;
+            _input.SelectionStart = part.Text.Length;
+            _input.SelectionEnd = part.Text.Length;
+        }
+        finally { _syncing = false; }
+    }
+
     public void FocusInput() => _input.Focus();
     public void Accepted()
     {
+        _candidates.Children.Clear();
         _status.Text = Draft.PartId is null ? "まだパーツはありません。" : "文書に反映済み（保存は別途必要）";
         _drop.IsVisible = false;
     }
-    public void Report(string message) { _status.Text = message; _drop.IsVisible = true; }
+    public void Report(string message) { _candidates.Children.Clear(); _status.Text = message; _drop.IsVisible = true; }
 }

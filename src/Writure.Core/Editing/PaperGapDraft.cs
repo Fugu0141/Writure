@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using Writure.Core.Input;
 using Writure.Core.Model;
 
 namespace Writure.Core.Editing;
@@ -44,6 +46,21 @@ public sealed class PaperGapDraft
         CheckCurrent(session);
         if (PartId is not Guid id) throw new InvalidOperationException("名前付き入力を入力してください。");
         session.ConvertNamedInput(id);
+        CurrentSnapshot = session.Snapshot;
+    }
+
+    public ImmutableArray<InputCandidate> Suggest(string nativeText, int caret, int selectionStart, int selectionEnd) =>
+        CurrentPart is { } part && part.Text == nativeText
+            ? InputCompletion.SuggestAtCaret(part, CurrentSnapshot, caret, selectionStart, selectionEnd)
+            : [];
+
+    public void ApplyCandidate(DocumentSession session, InputCandidate candidate, string nativeText,
+        int caret, int selectionStart, int selectionEnd)
+    {
+        CheckCurrent(session);
+        if (PartId is not Guid id || !Suggest(nativeText, caret, selectionStart, selectionEnd).Contains(candidate))
+            throw new InvalidOperationException("入力候補またはカーソル位置が変わりました。");
+        session.ApplyInputCandidate(id, candidate);
         CurrentSnapshot = session.Snapshot;
     }
 
