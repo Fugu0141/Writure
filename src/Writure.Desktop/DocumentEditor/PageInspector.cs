@@ -151,7 +151,7 @@ internal sealed class PageInspector : Border, IDisposable
         _wholeField.IsVisible = central || _editMode.IsChecked == true;
         _heading.Text = central ? "組版紙面（試作）：文字をクリックして編集" : "出版時のページ構成（文字をクリックして編集位置へ）";
         _linkHeading.Text = central ? "このページの入力欄・連続編集への移動" : "このページのパーツ（クリックで編集へ）";
-        ToolTip.SetTip(_image, central ? "文字をクリックして紙面編集を開始" : "文字をクリックすると原文の入力位置へ移動します。");
+        ToolTip.SetTip(_image, central ? "オレンジのハンドルをドラッグして幅・高さを変更。文字をクリックして紙面編集を開始" : "文字をクリックすると原文の入力位置へ移動します。");
         if (IsCurrent) UpdateNavigation();
     }
 
@@ -639,7 +639,7 @@ internal sealed class PageInspector : Border, IDisposable
             var part = snapshot.Parts.FirstOrDefault(p => p.Id == root.PartId);
             if (part is null) continue;
             var box = transform.ToView(root.Bounds);
-            if (box.Width < 18 || box.Height < 10) continue;
+            if (box.Width < 12 || box.Height < 10) continue;
             PageResizeHandle[] handles = part.Placement is null
                 ? [PageResizeHandle.East, PageResizeHandle.South, PageResizeHandle.SouthEast]
                 : Enum.GetValues<PageResizeHandle>();
@@ -662,7 +662,14 @@ internal sealed class PageInspector : Border, IDisposable
                     BorderBrush = Brushes.White, BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(2)
                 };
-                ToolTip.SetTip(grip, "紙面上でパーツの幅・高さを変更");
+                var direction = handle switch
+                {
+                    PageResizeHandle.NorthWest => "左上", PageResizeHandle.North => "上",
+                    PageResizeHandle.NorthEast => "右上", PageResizeHandle.East => "右",
+                    PageResizeHandle.SouthEast => "右下", PageResizeHandle.South => "下",
+                    PageResizeHandle.SouthWest => "左下", _ => "左"
+                };
+                ToolTip.SetTip(grip, $"{direction}のハンドルをドラッグして寸法変更");
                 grip.PointerPressed += (_, e) => BeginResize(snapshot, page, root, transform, handle, e);
                 Canvas.SetLeft(grip, x + _image.Bounds.X - _gapLayer.Bounds.X - 6);
                 Canvas.SetTop(grip, y + _image.Bounds.Y - _gapLayer.Bounds.Y - 6);
@@ -704,6 +711,18 @@ internal sealed class PageInspector : Border, IDisposable
             if (_ilEnabled && drag.IsFixed)
             {
                 var originalPage = publication.Pages[_page];
+                var complete = originalPage.Roots.Select(r => r.PartId).ToHashSet();
+                var drawn = originalPage.Commands.IsDefault
+                    ? originalPage.Lines.Select(line => line.PartId).Distinct()
+                    : originalPage.Commands.Select(command => command switch
+                    {
+                        DrawLine line => line.PartId,
+                        DrawImage image => image.PartId,
+                        DrawRectangle rectangle => rectangle.PartId,
+                        _ => Guid.Empty
+                    }).Where(id => id != Guid.Empty).Distinct();
+                if (drawn.Any(id => !complete.Contains(id)))
+                    return "このページには分割されたパーツがあるため、ILの衝突判定ができません。IL OFFで確認してください。";
                 static bool Overlap(PaperRect a, PaperRect b) =>
                     a.X < b.X + b.Width - 0.00001 && a.X + a.Width > b.X + 0.00001 &&
                     a.Y < b.Y + b.Height - 0.00001 && a.Y + a.Height > b.Y + 0.00001;
@@ -964,7 +983,7 @@ internal sealed class PageInspector : Border, IDisposable
                     : flow is not null ? _ilEnabled && ReferenceEquals(flow.Snapshot, _rendered)
                     : free is not null && !_ilEnabled && ReferenceEquals(free.Snapshot, _rendered));
             ClearPaperDrag();
-            if (!valid) throw new InvalidOperationException("紙面が変更されました。");
+            if (!valid) throw new InvalidOperationException(resize?.Diagnostic ?? "紙面が変更されました。");
             if (spatial is { Changed: true }) _commitFlow(spatial.Snapshot, spatial.DraggedId, spatial.Order);
             else if (flow is { Changed: true }) _commitFlow(flow.Snapshot, flow.DraggedId, flow.Order);
             else if (free is { Changed: true }) _commitFree(free.Snapshot, free.PartId, free.Candidate);
