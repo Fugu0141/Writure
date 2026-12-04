@@ -95,7 +95,14 @@ public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
                 throw new InvalidDataException("Invalid or duplicate document part.");
             part.Placement?.Validate();
             if (part.Template is { } reference) GetTemplate(reference).ValidateInstance(part);
-            else if (part.FieldValues is not null || part.Size is not null) throw new InvalidDataException("Unexpected template instance data.");
+            else
+            {
+                if (part.FieldValues is not null) throw new InvalidDataException("Unexpected template instance data.");
+                part.Size?.Validate();
+                if (part.Size is { } size && part.Placement is { } placement &&
+                    Math.Abs(size.Width - placement.Width) > 0.00001)
+                    throw new InvalidDataException("本文の自由配置幅と個別幅が一致しません。");
+            }
         }
     }
 

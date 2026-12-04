@@ -201,6 +201,10 @@ IL_SPECIFICATION.md consolidates requirements, local assistance, constraints and
 
 InstanceSize persists optional nominal dimensions for template instances. InstanceGeometry projects a temporary template with stable IDs, fits a single image preserving aspect ratio, adjusts a single text field's bounds, and rejects complex shrinking that violates child bounds. Layout and continuous canvas use this projection. Requested width caps automatic width; height can grow by existing rules. DocumentSession provides a pure proposal and snapshot-checked undoable commit; no resize UI or local assistance yet. Format 11 adds optional Size; old formats default to null; recovery 9/10 retained. Fixed placement must be at least the effective nominal root. CI pending.
 
+## Standard text geometry and split (Checkpoint 09s-b)
+
+Standard text now accepts the existing optional InstanceSize. Width controls wrapping, height is a minimum root height. Explicitly sized complete text may share shelf rows with figures/templates; longer text uses existing multi-page pagination at its specified width. Unspecified text retains the original full-width layout. SplitBody divides a flowing standard body at a grapheme/CRLF-safe source boundary with one transaction, preserves original ID and every character, and creates a second independently sized block. Standard-to-template conversion clears the text-only size. Continuous editor reflects explicit width/min-height. Core only: no direct split/resize handles or connected variable-width continuation frames yet. Existing format 11 can represent these sizes; no additional schema change. Tests added; CI pending.
+
 ## Storage format 11 (development)
 
 Format 11 adds optional instance Size. Formats 1–10 default to null; older binaries reject 11.

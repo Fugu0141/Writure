@@ -159,9 +159,11 @@ public sealed class DocumentSession
     public static ProjectSnapshot ProposeInstanceSize(ProjectSnapshot snapshot, Guid id, InstanceSize? size)
     {
         var part = snapshot.Parts.FirstOrDefault(p => p.Id == id) ?? throw new ArgumentException("Unknown document part.");
-        if (part.Template is null) throw new InvalidOperationException("現在は自作パーツの個別寸法に対応しています。");
-        var effective = InstanceGeometry.Resolve(snapshot.GetTemplate(part.Template), size);
-        var placement = part.Placement is { } p ? p with { Width = effective.Width } : null;
+        size?.Validate();
+        var width = part.Template is { } template
+            ? InstanceGeometry.Resolve(snapshot.GetTemplate(template), size).Width
+            : size?.Width ?? part.Placement?.Width;
+        var placement = part.Placement is { } p && width is double w ? p with { Width = w } : part.Placement;
         var proposed = snapshot with { Parts = snapshot.Parts.SetItem(snapshot.Parts.IndexOf(part), part with { Size = size, Placement = placement }) };
         proposed.Validate();
         return proposed;
@@ -171,6 +173,24 @@ public sealed class DocumentSession
     {
         if (!ReferenceEquals(expected, Snapshot)) throw new InvalidOperationException("Document changed during resize.");
         ApplySnapshot(ProposeInstanceSize(Snapshot, id, size));
+    }
+
+    // Explicit logical split, not a publication fragment. Preserve every UTF-16
+    // character and the first ID; the new suffix has an independent size.
+    public Guid SplitBody(ProjectSnapshot expected, Guid id, int offset, InstanceSize? secondSize = null)
+    {
+        if (!ReferenceEquals(expected, Snapshot)) throw new InvalidOperationException("Document changed during split.");
+        var index = IndexOf(id);
+        var part = Snapshot.Parts[index];
+        if (part.Kind != PartKind.Body || part.Template is not null || part.Placement is not null ||
+            offset <= 0 || offset >= part.Text.Length ||
+            !System.Globalization.StringInfo.ParseCombiningCharacters(part.Text).Contains(offset) ||
+            (part.Text[offset - 1] == '\r' && part.Text[offset] == '\n'))
+            throw new ArgumentException("本文を有効な文字境界で分割してください。");
+        secondSize?.Validate();
+        var suffix = DocumentPart.Create(text: part.Text[offset..]) with { Size = secondSize };
+        Apply(Snapshot.Parts.SetItem(index, part with { Text = part.Text[..offset] }).Insert(index + 1, suffix));
+        return suffix.Id;
     }
 
     public void SetSpatialFlow(bool enabled) => ApplySnapshot(Snapshot with { SpatialFlow = enabled });

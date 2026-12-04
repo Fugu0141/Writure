@@ -140,11 +140,11 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
         foreach (var part in snapshot.Parts.Where(p => p.Placement is null)
                      .Concat(snapshot.Parts.Where(p => p.Placement is not null)))
         {
-            if (part.Template is null || part.Placement is not null) FlushShelf();
+            if (part.Placement is not null || (part.Template is null && part.Size is null)) FlushShelf();
             if (part.Template is null && part.Text.Length == 0) continue; // Empty input placeholders are not printable.
             var fixedPosition = part.Placement;
             var startX = paper.Margin + (fixedPosition?.X ?? 0);
-            var availableWidth = fixedPosition?.Width ?? printableWidth;
+            var availableWidth = fixedPosition?.Width ?? (part.Template is null && part.Size is { } textSize ? textSize.Width : printableWidth);
             var flowY = y;
             if (fixedPosition is not null)
             {
@@ -231,6 +231,8 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                 }
                 continue;
             }
+            if (availableWidth > printableWidth + epsilon || part.Size is { } requested && requested.Height > printableHeight + epsilon)
+                return Fail("本文の個別寸法が印刷可能域を超えています。");
             var style = TextStyle.For(part.Kind);
             var metrics = measurer.GetMetrics(style);
             if (!double.IsFinite(metrics.AboveBaseline) || !double.IsFinite(metrics.BelowBaseline) ||
@@ -246,6 +248,9 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
             var firstY = 0d;
             var lastPage = -1;
             var lastBottom = 0d;
+            // Explicit-size text is measured before placing its root. Ordinary
+            // flowing paragraphs retain the existing streaming pagination path.
+            var buffer = part.Size is null ? null : new List<(string Text, int Start)>();
             foreach (var paragraph in printable.Text.Split('\n'))
             {
                 var line = new StringBuilder();
@@ -271,12 +276,52 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                 if (!Emit(line.ToString(), lineStart)) return Fail("文字が印刷可能な高さまたはページ数の上限に収まりません。");
                 paragraphStart += paragraph.Length + 1;
             }
-            if (firstPage is int page && page == lastPage)
+            if (buffer is not null)
+            {
+                var ink = metrics.AboveBaseline + metrics.BelowBaseline;
+                var measuredHeight = Math.Max(part.Size!.Height, (buffer.Count - 1) * step + ink);
+                var inShelf = snapshot.SpatialFlow && fixedPosition is null && measuredHeight <= printableHeight + epsilon;
+                if (inShelf)
+                {
+                    if (!shelf.CanFit(availableWidth) || y + Math.Max(shelf.Height, measuredHeight) > bottom + epsilon)
+                        FlushShelf();
+                    if (y + measuredHeight > bottom + epsilon && !NextPage())
+                        return Fail("ページ数の上限を超えています。");
+                    startX += shelf.Add(part.Id, availableWidth, measuredHeight);
+                }
+                else
+                {
+                    if (fixedPosition is null) FlushShelf();
+                    if (fixedPosition is null && measuredHeight <= printableHeight + epsilon &&
+                        y + measuredHeight > bottom + epsilon && !NextPage())
+                        return Fail("ページ数の上限を超えています。");
+                    if (fixedPosition is not null && y + measuredHeight > bottom + epsilon)
+                        return Fail("自由配置の本文が紙面に収まりません。");
+                }
+                var rootY = y;
+                foreach (var item in buffer)
+                    if (!WriteLine(item.Text, item.Start)) return Fail("本文が紙面またはページ数の上限に収まりません。");
+                if (firstPage is int bufferedPage && bufferedPage == lastPage)
+                {
+                    var height = Math.Max(part.Size.Height, lastBottom - firstY);
+                    AddRoot(bufferedPage, part.Id, new(startX, firstY, availableWidth, height));
+                    if (inShelf) { y = rootY; continue; }
+                    y = Math.Max(y, firstY + height);
+                }
+            }
+            else if (firstPage is int page && page == lastPage)
                 AddRoot(page, part.Id, new(startX, firstY, availableWidth, lastBottom - firstY));
             y = fixedPosition is null ? y + 6 : flowY; // Overlay does not advance flow.
             if (fixedPosition is null) AddGap(part.Id);
 
             bool Emit(string text, int printableStart)
+            {
+                if (buffer is null) return WriteLine(text, printableStart);
+                buffer.Add((text, printableStart));
+                return true;
+            }
+
+            bool WriteLine(string text, int printableStart)
             {
                 var inkHeight = metrics.AboveBaseline + metrics.BelowBaseline;
                 if (inkHeight > printableHeight + epsilon) return false;

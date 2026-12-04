@@ -54,7 +54,7 @@ public static class NamedInput
                 throw new InvalidDataException("短縮入力には既定入力欄が必要です。名前付き入力も利用できます。");
             values.Add(target.Id, Decode(shortText));
         }
-        var part = source with { Text = "", Template = definition.Reference,
+        var part = source with { Text = "", Template = definition.Reference, Size = null,
             FieldValues = fields.Select(f => values.TryGetValue(f.ElementId, out var value)
                 ? f with { Text = value } : f).ToImmutableArray() };
         definition.ValidateInstance(part);

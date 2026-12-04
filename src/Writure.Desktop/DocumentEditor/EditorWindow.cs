@@ -294,6 +294,12 @@ public sealed class EditorWindow : Window
                         BorderThickness = new Thickness(1), Padding = new Thickness(4), IsUndoEnabled = false
                     };
                     StylePart(standard, part.Kind);
+                    if (part.Size is { } textSize)
+                    {
+                        standard.Width = textSize.Width * DipPerPoint;
+                        standard.MinHeight = textSize.Height * DipPerPoint;
+                        standard.HorizontalAlignment = HorizontalAlignment.Left;
+                    }
                     standard.GotFocus += (_, _) => Select(id);
                     standard.TextChanged += (_, _) => OnTextChanged(id, standard);
                     _inputs.Add(id, standard);
@@ -459,7 +465,7 @@ public sealed class EditorWindow : Window
             }
             else
             {
-                var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetInstanceTemplate(part).Width : 180);
+                var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetInstanceTemplate(part).Width : part.Size?.Width ?? 180);
                 _freeCandidate = FreePlacement.FromSurface(PaperSize.A4,
                     (point.X - _grabOffset.X + 26) / DipPerPoint,
                     (point.Y - _grabOffset.Y) / DipPerPoint, width);
@@ -619,7 +625,7 @@ public sealed class EditorWindow : Window
         if (!int.TryParse(_placementPage.Text, out var page) || page < 1 || page > FixedPlacement.MaxPageCount)
             throw new ArgumentException("配置先ページは1〜2000で指定してください。");
         var part = _session.Snapshot.Parts.First(p => p.Id == id);
-        var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetInstanceTemplate(part).Width : 180);
+        var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetInstanceTemplate(part).Width : part.Size?.Width ?? 180);
         var placement = FreePlacement.Clamp(PaperSize.A4, part.Placement?.X ?? 0, part.Placement?.Y ?? 0, width, page - 1);
         _session.SetPlacement(_session.Snapshot.Revision, id, placement);
         RenderParts(id, false);

@@ -17,7 +17,7 @@ public static class StandardInput
                 if (rule.TemplateId is not Guid id)
                     return previous with { Kind = PartKind.Heading, Text = "" };
                 var definition = snapshot.Definitions.Where(d => d.Id == id).MaxBy(d => d.Version)!;
-                return previous with { Text = "", Template = definition.Reference, FieldValues = definition.DefaultFields() };
+                return previous with { Text = "", Template = definition.Reference, FieldValues = definition.DefaultFields(), Size = null };
             }
         }
         return previous with { Text = text };
