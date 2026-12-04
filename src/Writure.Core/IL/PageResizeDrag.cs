@@ -134,13 +134,13 @@ public sealed class PageResizeDrag
         {
             var minLeft = Math.Max(_area.X, right - maxWidth);
             var maxLeft = Math.Min(right - minWidth, _area.X + _area.Width);
-            left = Math.Clamp(point.X, minLeft, maxLeft);
+            left = Math.Clamp(left, minLeft, maxLeft);
         }
         else if (east)
         {
             var minRight = Math.Max(left + minWidth, _area.X);
             var maxRight = Math.Min(left + maxWidth, _area.X + _area.Width);
-            right = Math.Clamp(point.X, minRight, maxRight);
+            right = Math.Clamp(right, minRight, maxRight);
         }
 
         var minHeight = Math.Min(MinimumHeight, Original.Height);
@@ -149,13 +149,13 @@ public sealed class PageResizeDrag
         {
             var minTop = Math.Max(_area.Y, bottom - maxHeight);
             var maxTop = Math.Min(bottom - minHeight, _area.Y + _area.Height);
-            top = Math.Clamp(point.Y, minTop, maxTop);
+            top = Math.Clamp(top, minTop, maxTop);
         }
         else if (south)
         {
             var minBottom = Math.Max(top + minHeight, _area.Y);
             var maxBottom = Math.Min(top + maxHeight, _area.Y + _area.Height);
-            bottom = Math.Clamp(point.Y, minBottom, maxBottom);
+            bottom = Math.Clamp(bottom, minBottom, maxBottom);
         }
 
         return new(left, top, right - left, bottom - top);
