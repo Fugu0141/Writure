@@ -39,11 +39,13 @@ internal sealed class PageInspector : Border, IDisposable
     private readonly Canvas _gapLayer = new();
     private readonly Canvas _dragPreview = new() { IsHitTestVisible = false };
     private readonly Action<ProjectSnapshot, Guid, ImmutableArray<Guid>> _commitFlow;
+    private readonly Action<ProjectSnapshot, Guid, FixedPlacement> _commitFree;
+    private PageFreeDrag? _freeDrag;
     private IPointer? _paperDragPointer;
     private PageFlowDrag? _paperDrag;
     private PageImageTransform? _dragTransform;
     private bool _ilEnabled = true;
-    public bool IsDragging => _paperDrag is not null;
+    public bool IsDragging => _paperDrag is not null || _freeDrag is not null;
     private PaperGapOverlay? _gapOverlay;
     private readonly Canvas _editLayer = new() { ClipToBounds = true };
     private readonly CheckBox _editMode = new() { Content = "紙面編集（試作）" };
@@ -52,7 +54,7 @@ internal sealed class PageInspector : Border, IDisposable
     private PageInputRegion? _overlayRegion;
     private string? _overlayFont;
     private bool _central;
-    private readonly Grid _pageSurface = new();
+    private readonly Grid _pageSurface = new() { Focusable = true };
     private readonly TextBlock _heading = new() { FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _linkHeading = new() { TextWrapping = TextWrapping.Wrap };
     public bool IsEditing => _overlay is not null || _gapOverlay is not null || IsDragging;
@@ -82,12 +84,13 @@ internal sealed class PageInspector : Border, IDisposable
         Func<ProjectSnapshot, Guid?, PaperGapDraft> beginGap, Action<PaperGapDraft, string> applyGap,
         Action<PaperGapDraft, Guid, string> applyGapField, Action<PaperGapDraft> convertGap,
         Action<PaperGapDraft, InputCandidate, string, int, int, int> completeGap,
-        Action<PaperGapDraft> finishGap, Action<ProjectSnapshot, Guid, ImmutableArray<Guid>> commitFlow)
+        Action<PaperGapDraft> finishGap, Action<ProjectSnapshot, Guid, ImmutableArray<Guid>> commitFlow,
+        Action<ProjectSnapshot, Guid, FixedPlacement> commitFree)
     {
         _assets = assets; _jump = jump; _jumpText = jumpText; _layoutChanged = layoutChanged;
         _beginEdit = beginEdit; _applyEdit = applyEdit; _finishEdit = finishEdit; _editingChanged = editingChanged; _insertPart = insertPart;
         _beginGap = beginGap; _applyGap = applyGap; _finishGap = finishGap;
-        _applyGapField = applyGapField; _convertGap = convertGap; _completeGap = completeGap; _commitFlow = commitFlow;
+        _applyGapField = applyGapField; _convertGap = convertGap; _completeGap = completeGap; _commitFlow = commitFlow; _commitFree = commitFree;
         IsVisible = false; Padding = new Thickness(8);
         BorderThickness = new Thickness(1); BorderBrush = Brushes.Gray;
         var refresh = new Button { Content = "再組版" };
@@ -564,15 +567,14 @@ internal sealed class PageInspector : Border, IDisposable
         if (!_central || IsEditing || !IsCurrent || _rendered is not { } snapshot ||
             _publication is null || _bitmap is null) return;
         var page = _publication.Pages[_page];
-        if (page.FlowGaps.IsDefaultOrEmpty ||
-            PageImageTransform.Create(_image.Bounds.Width, _image.Bounds.Height, _bitmap.PixelSize.Width,
+        if (PageImageTransform.Create(_image.Bounds.Width, _image.Bounds.Height, _bitmap.PixelSize.Width,
                 _bitmap.PixelSize.Height, PreparedPublication.PreviewPixelsPerPoint) is not { } transform) return;
         var x = transform.OffsetX + _image.Bounds.X - _gapLayer.Bounds.X;
         var margin = page.Paper.Margin * transform.Scale;
         // Keep controls inside the left paper margin, not over printed words.
         if (margin < 24) return;
         var lastY = double.NegativeInfinity;
-        foreach (var gap in page.FlowGaps.OrderBy(g => g.Y))
+        foreach (var gap in (page.FlowGaps.IsDefault ? ImmutableArray<FlowGap>.Empty : page.FlowGaps).OrderBy(g => g.Y))
         {
             var y = transform.ToView(new PaperRect(0, gap.Y, 0, 0)).Y + _image.Bounds.Y - _gapLayer.Bounds.Y;
             var top = Math.Clamp(y - 10, 0, Math.Max(0, _gapLayer.Bounds.Height - 22));
@@ -594,6 +596,7 @@ internal sealed class PageInspector : Border, IDisposable
             lastY = top;
         }
         if (_ilEnabled) AddFlowHandles(snapshot, page, transform);
+        else AddFreeHandles(snapshot, page, transform);
     }
 
     private void AddFlowHandles(ProjectSnapshot snapshot, PageLayout page, PageImageTransform transform)
@@ -625,6 +628,69 @@ internal sealed class PageInspector : Border, IDisposable
         }
     }
 
+    private void AddFreeHandles(ProjectSnapshot snapshot, PageLayout page, PageImageTransform transform)
+    {
+        if (page.Roots.IsDefaultOrEmpty) return;
+        var lastY = double.NegativeInfinity;
+        foreach (var root in page.Roots.OrderBy(r => r.Bounds.Y + r.Bounds.Height / 2))
+        {
+            var view = transform.ToView(new PaperRect(page.Paper.Width - page.Paper.Margin,
+                root.Bounds.Y + root.Bounds.Height / 2, 0, 0));
+            var top = Math.Clamp(view.Y + _image.Bounds.Y - _gapLayer.Bounds.Y - 10,
+                0, Math.Max(0, _gapLayer.Bounds.Height - 20));
+            if (top - lastY < 21) continue;
+            var grip = new Border { Width = 24, Height = 20, Background = Brushes.DarkSlateBlue,
+                Child = new TextBlock { Text = "✥", Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+            var number = snapshot.Parts.IndexOf(snapshot.Parts.First(p => p.Id == root.PartId)) + 1;
+            ToolTip.SetTip(grip, $"パーツ {number}：自由配置（Escで取消）");
+            grip.PointerPressed += (_, e) => BeginFreeDrag(snapshot, page.Paper, root, transform, e);
+            Canvas.SetLeft(grip, Math.Clamp(view.X + _image.Bounds.X - _gapLayer.Bounds.X,
+                0, Math.Max(0, _gapLayer.Bounds.Width - 24)));
+            Canvas.SetTop(grip, top); _gapLayer.Children.Add(grip); lastY = top;
+        }
+    }
+
+    private void BeginFreeDrag(ProjectSnapshot snapshot, PaperSize paper, PageRoot root,
+        PageImageTransform transform, PointerPressedEventArgs e)
+    {
+        if (!_central || _ilEnabled || IsEditing || _inserting || !IsCurrent ||
+            !ReferenceEquals(snapshot, _rendered) || !e.GetCurrentPoint(_pageSurface).Properties.IsLeftButtonPressed) return;
+        try
+        {
+            var point = e.GetPosition(_image);
+            _freeDrag = new PageFreeDrag(snapshot, paper, _page, root, transform.ToPaper(point.X, point.Y));
+            StartPaperCapture(e, transform);
+            DrawFreeDrag();
+            e.Handled = true;
+        }
+        catch (Exception ex) { CancelPaperDrag(); _status.Text = "自由配置を開始できません: " + ex.Message; }
+    }
+
+    private void StartPaperCapture(PointerPressedEventArgs e, PageImageTransform transform)
+    {
+        _dragTransform = transform; _paperDragPointer = e.Pointer;
+        e.Pointer.Capture(_pageSurface);
+        _timer.Stop(); _previous.IsEnabled = false; _next.IsEnabled = false;
+        // Keep controls above the paper mounted so its coordinate origin
+        // does not jump when the drag starts.
+        _insertion.IsEnabled = false; _links.IsEnabled = false; _gapLayer.Children.Clear();
+        _editingChanged(true); _pageSurface.Focus();
+    }
+
+    private void DrawFreeDrag()
+    {
+        if (_freeDrag is not { } drag || _dragTransform is not { } transform) return;
+        _dragPreview.Children.Clear();
+        var box = transform.ToView(drag.Preview);
+        var outline = new Border { Width = box.Width, Height = box.Height, BorderBrush = Brushes.DarkSlateBlue,
+            BorderThickness = new Thickness(2), Background = new SolidColorBrush(Color.FromArgb(70, 70, 70, 140)) };
+        Canvas.SetLeft(outline, box.X + _image.Bounds.X - _dragPreview.Bounds.X);
+        Canvas.SetTop(outline, box.Y + _image.Bounds.Y - _dragPreview.Bounds.Y);
+        _dragPreview.Children.Add(outline);
+        _status.Text = "自由配置の移動先を表示中（確定後に再組版）";
+    }
+
     private void BeginPaperDrag(ProjectSnapshot snapshot, ImmutableArray<PageFlowBlock> blocks, Guid id,
         PageImageTransform transform, PointerPressedEventArgs e)
     {
@@ -634,9 +700,8 @@ internal sealed class PageInspector : Border, IDisposable
         {
             var y = transform.ToPaper(0, e.GetPosition(_image).Y).Y;
             var drag = new PageFlowDrag(snapshot, blocks, id, y);
-            _paperDrag = drag; _dragTransform = transform; _paperDragPointer = e.Pointer;
-            e.Pointer.Capture(_pageSurface);
-            _timer.Stop(); DisableNavigation(); _editingChanged(true);
+            _paperDrag = drag;
+            StartPaperCapture(e, transform);
             DrawPaperDrag();
             e.Handled = true;
         }
@@ -670,10 +735,13 @@ internal sealed class PageInspector : Border, IDisposable
 
     private void OnPaperDragMove(object? sender, PointerEventArgs e)
     {
-        if (_paperDragPointer != e.Pointer || _paperDrag is not { } drag || _dragTransform is not { } transform) return;
+        if (_paperDragPointer != e.Pointer || _dragTransform is not { } transform) return;
         try
         {
-            if (drag.Move(transform.ToPaper(0, e.GetPosition(_image).Y).Y)) DrawPaperDrag();
+            var position = e.GetPosition(_image);
+            var point = transform.ToPaper(position.X, position.Y);
+            if (_paperDrag is { } drag && drag.Move(point.Y)) DrawPaperDrag();
+            else if (_freeDrag is { } free && free.Move(point)) DrawFreeDrag();
         }
         catch (Exception ex) { CancelPaperDrag(); _status.Text = "移動を中止しました: " + ex.Message; }
         e.Handled = true;
@@ -681,14 +749,20 @@ internal sealed class PageInspector : Border, IDisposable
 
     private void OnPaperDragRelease(object? sender, PointerReleasedEventArgs e)
     {
-        if (_paperDragPointer != e.Pointer || _paperDrag is not { } drag || _dragTransform is not { } transform) return;
+        if (_paperDragPointer != e.Pointer || _dragTransform is not { } transform) return;
         try
         {
-            drag.Move(transform.ToPaper(0, e.GetPosition(_image).Y).Y);
-            var valid = _ilEnabled && IsCurrent && ReferenceEquals(drag.Snapshot, _rendered);
+            var position = e.GetPosition(_image);
+            var point = transform.ToPaper(position.X, position.Y);
+            var flow = _paperDrag; var free = _freeDrag;
+            flow?.Move(point.Y); free?.Move(point);
+            var valid = IsCurrent && (flow is not null
+                ? _ilEnabled && ReferenceEquals(flow.Snapshot, _rendered)
+                : free is not null && !_ilEnabled && ReferenceEquals(free.Snapshot, _rendered));
             ClearPaperDrag();
             if (!valid) throw new InvalidOperationException("紙面が変更されました。");
-            if (drag.Changed) _commitFlow(drag.Snapshot, drag.DraggedId, drag.Order);
+            if (flow is { Changed: true }) _commitFlow(flow.Snapshot, flow.DraggedId, flow.Order);
+            else if (free is { Changed: true }) _commitFree(free.Snapshot, free.PartId, free.Candidate);
             if (IsCurrent) UpdateNavigation();
         }
         catch (Exception ex) { ClearPaperDrag(); if (IsCurrent) UpdateNavigation(); _status.Text = "移動できません: " + ex.Message; }
@@ -697,10 +771,11 @@ internal sealed class PageInspector : Border, IDisposable
 
     private void ClearPaperDrag()
     {
-        if (_paperDrag is null) return;
+        if (!IsDragging) return;
         var pointer = _paperDragPointer;
-        _paperDrag = null; _paperDragPointer = null; _dragTransform = null;
+        _freeDrag = null; _paperDrag = null; _paperDragPointer = null; _dragTransform = null;
         _dragPreview.Children.Clear();
+        _insertion.IsEnabled = true; _links.IsEnabled = true;
         if (pointer?.Captured == _pageSurface) pointer.Capture(null);
         _editingChanged(false);
     }
@@ -710,7 +785,7 @@ internal sealed class PageInspector : Border, IDisposable
         if (!IsDragging) return;
         ClearPaperDrag();
         if (IsCurrent && !_disposed) UpdateNavigation();
-        _status.Text = "ILの移動を取り消しました。";
+        _status.Text = "紙面の移動を取り消しました。";
     }
 
     private void BeginGap(ProjectSnapshot snapshot, FlowGap gap)

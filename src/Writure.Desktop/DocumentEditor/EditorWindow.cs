@@ -75,7 +75,7 @@ public sealed class EditorWindow : Window
         _session = new DocumentSession(lease.Snapshot);
         _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels,
             BeginPageEdit, ApplyPageEdit, FinishPageEdit, active => _surface.IsEnabled = !active, InsertFromPaperAsync,
-            BeginPaperGap, ApplyPaperGap, ApplyPaperGapField, ConvertPaperGap, CompletePaperGap, FinishPaperGap, CommitPaperFlow);
+            BeginPaperGap, ApplyPaperGap, ApplyPaperGapField, ConvertPaperGap, CompletePaperGap, FinishPaperGap, CommitPaperFlow, CommitPaperFree);
         _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
@@ -241,7 +241,7 @@ public sealed class EditorWindow : Window
         _pageInspector.SetPresentation(central);
         _pageInspector.SetOpen(central || inspectorOpen, _session.Snapshot, _selected);
         _status.Text = central
-            ? "組版紙面モード：文字をクリックして編集。IL ON時は右余白のハンドルで同一ページ内を移動できます。"
+            ? "組版紙面モード：文字をクリックして編集。右余白のハンドルで同一ページ内のIL移動・自由配置ができます。"
             : "連続編集モード";
     }
 
@@ -722,6 +722,25 @@ public sealed class EditorWindow : Window
         if (_ilToggle.IsChecked != true || !ReferenceEquals(snapshot, _session.Snapshot))
             throw new InvalidOperationException("文書またはIL設定が変更されました。");
         _session.ReorderFlow(snapshot.Revision, order);
+        try { RenderParts(id, false); _discardButton.IsVisible = false; }
+        catch (Exception ex)
+        {
+            _status.Text = "配置は確定済みですが表示更新に失敗しました: " + ex.Message;
+            UpdateState();
+        }
+    }
+
+    private void CommitPaperFree(ProjectSnapshot snapshot, Guid id, FixedPlacement placement)
+    {
+        FlushInputs();
+        if (_ilToggle.IsChecked == true || !ReferenceEquals(snapshot, _session.Snapshot))
+            throw new InvalidOperationException("文書またはIL設定が変更されました。");
+        var index = snapshot.Parts.IndexOf(snapshot.Parts.First(p => p.Id == id));
+        var proposed = snapshot with { Parts = snapshot.Parts.SetItem(index, snapshot.Parts[index] with { Placement = placement }) };
+        // Verify the full layout before writing the model. Failed measurements
+        // or missing assets must not create an unpublishable placement.
+        using (var validation = PreparedPublication.Create(proposed, _lease)) { }
+        _session.SetPlacement(snapshot.Revision, id, placement);
         try { RenderParts(id, false); _discardButton.IsVisible = false; }
         catch (Exception ex)
         {

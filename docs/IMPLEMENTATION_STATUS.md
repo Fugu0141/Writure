@@ -1,4 +1,4 @@
-# Checkpoint 09o — initial physical-page IL flow drag
+# Checkpoint 09p — physical-page free placement
 
 Development code, not V1.0-pre1. README and BASIC_DESIGN remain the requirements.
 
@@ -176,6 +176,10 @@ The new 組版紙面で執筆（試作） toggle uses the existing PageInspector
 ## Initial physical-page IL flow drag (Checkpoint 09o)
 
 09m was still running and 09n push run 47236946460 queued at inspection. In central paper mode with IL ON, right-margin handles support drag of contiguous fully drawn flowing parts whose two logical boundaries are on the same page. PageFlowDrag reuses FlowDrag with variable block heights and reconstructs a complete flow permutation; fixed overlays, split parts and nonprinting inputs are not guessed or crossed. Transient numbered destination frames update as the pointer moves while the printed bitmap stays frozen. Release commits one existing ReorderFlow transaction only against the exact current snapshot; Esc, capture loss, resize, mode change and stale snapshots discard the transient order. The final page is reflowed through normal publication. No storage changes. This is a conservative first stage, not live content rearrangement, cross-page dragging or IL OFF paper placement. Windows pointer/focus/DPI tests and CI pending.
+
+## Physical-page free placement (Checkpoint 09p)
+
+IL OFF exposes right-margin handles for complete single-page roots, including fixed overlays on pages without flow gaps. PaginatedLayout records transient root bounds using measured template dimensions or standard text line ink height and layout width; split roots are excluded. PageFreeDrag preserves the pointer grab offset, width, page and height, clamps to the printable rectangle, and avoids a conversion on click or return to the original position. Standard flowing text retains full printable width (vertical motion only); custom roots or narrower fixed parts can move horizontally. The drag preview is an outline, not live content. Release validates the proposed full publication before committing the existing SetPlacement transaction; errors preserve the model. The check is synchronous and can be slow for long documents. Shared capture cleanup handles Escape, mode changes, resize and pointer loss; the page receives focus and controls above it remain mounted during capture. Crowded or narrow margins still require continuous editing. No cross-page drag or schema change. Tests cover root metadata, movement bounds, fixed-only pages and undo. CI and real Windows validation pending.
 
 ## Storage format 9 (development)
 

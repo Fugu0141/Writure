@@ -56,8 +56,11 @@ public sealed record DrawImage(Guid PartId, string ImageId, double X, double Y, 
 public sealed record DrawRectangle(Guid PartId, double X, double Y, double Width, double Height, uint Color) : DrawCommand;
 // Editing metadata only; never passed to the drawing backend.
 public sealed record FlowGap(Guid? After, double Y);
+// Full, single-page logical roots only; editing metadata, not drawing commands.
+public sealed record PageRoot(Guid PartId, PaperRect Bounds);
 public sealed record PageLayout(PaperSize Paper, ImmutableArray<DrawLine> Lines,
-    ImmutableArray<DrawCommand> Commands = default, ImmutableArray<FlowGap> FlowGaps = default);
+    ImmutableArray<DrawCommand> Commands = default, ImmutableArray<FlowGap> FlowGaps = default,
+    ImmutableArray<PageRoot> Roots = default);
 public sealed record LayoutResult(Guid ProjectId, long Revision, PageLayout? Page, string? Diagnostic)
 {
     public bool IsSuccess => Page is not null && Diagnostic is null;
@@ -93,6 +96,7 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
         var pages = new List<(ImmutableArray<DrawLine>.Builder Lines, ImmutableArray<DrawCommand>.Builder Commands)>();
         pages.Add((ImmutableArray.CreateBuilder<DrawLine>(), ImmutableArray.CreateBuilder<DrawCommand>()));
         var gaps = new Dictionary<int, List<FlowGap>> { [0] = [new(null, paper.Margin)] };
+        var roots = new Dictionary<int, List<PageRoot>>();
         var (lines, commands) = pages[0];
         var y = paper.Margin;
         var printableWidth = paper.Width - 2 * paper.Margin;
@@ -109,6 +113,12 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
         const double epsilon = 0.00001;
         var printableHeight = paper.Height - 2 * paper.Margin;
         var bottom = paper.Height - paper.Margin;
+
+        void AddRoot(int page, Guid id, PaperRect bounds)
+        {
+            if (!roots.TryGetValue(page, out var list)) roots.Add(page, list = []);
+            list.Add(new(id, bounds));
+        }
 
         void AddGap(Guid id)
         {
@@ -178,6 +188,8 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                 // Parts fitting one full page remain together.
                 if (fixedPosition is null && y + measured.Height > bottom + epsilon && !NextPage())
                     return Fail("ページ数の上限を超えています。");
+                AddRoot(fixedPosition?.PageIndex ?? pages.Count - 1, part.Id,
+                    new(startX, y, fixedPosition?.Width ?? measured.Width, measured.Height));
                 foreach (var item in measured.Elements)
                 {
                     var element = item.Source;
@@ -211,6 +223,10 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
 
             var printable = new PrintableSource(part.Text);
             var paragraphStart = 0;
+            int? firstPage = null;
+            var firstY = 0d;
+            var lastPage = -1;
+            var lastBottom = 0d;
             foreach (var paragraph in printable.Text.Split('\n'))
             {
                 var line = new StringBuilder();
@@ -236,6 +252,8 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                 if (!Emit(line.ToString(), lineStart)) return Fail("文字が印刷可能な高さまたはページ数の上限に収まりません。");
                 paragraphStart += paragraph.Length + 1;
             }
+            if (firstPage is int page && page == lastPage)
+                AddRoot(page, part.Id, new(startX, firstY, availableWidth, lastBottom - firstY));
             y = fixedPosition is null ? y + 6 : flowY; // Overlay does not advance flow.
             if (fixedPosition is null) AddGap(part.Id);
 
@@ -248,6 +266,9 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                     if (fixedPosition is not null || !NextPage()) return false;
                 }
                 if (!TryExtent(text, style, out _, out var left)) return false;
+                lastPage = fixedPosition?.PageIndex ?? pages.Count - 1;
+                if (firstPage is null) { firstPage = lastPage; firstY = y; }
+                lastBottom = y + inkHeight;
                 var draw = new DrawLine(part.Id, text, style, startX - left, y + metrics.AboveBaseline,
                     new TextSource(null, printable.SourceStart(printableStart), printable.CaretOffsets(printableStart, text.Length)), availableWidth);
                 lines.Add(draw); commands.Add(draw);
@@ -257,7 +278,8 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
         }
         return new(snapshot.ProjectId, snapshot.Revision,
             pages.Select((p, i) => new PageLayout(paper, p.Lines.ToImmutable(), p.Commands.ToImmutable(),
-                gaps.TryGetValue(i, out var list) ? list.ToImmutableArray() : [])).ToImmutableArray(), null);
+                gaps.TryGetValue(i, out var list) ? list.ToImmutableArray() : [],
+                roots.TryGetValue(i, out var rootList) ? rootList.ToImmutableArray() : [])).ToImmutableArray(), null);
     }
 
     // Preserve the source; CRLF/CR and tabs are normalized only for the output.
