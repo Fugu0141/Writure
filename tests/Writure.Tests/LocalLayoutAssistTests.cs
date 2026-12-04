@@ -82,4 +82,59 @@ public sealed class LocalLayoutAssistTests
         Assert.True(result.IsSuccess);
         Assert.Single(result.Changes);
     }
+
+    [Fact]
+    public void ShrinkingDoesNotMoveAnImmovableNeighborOrUnrelatedRoots()
+    {
+        var figure = Root(0, 0, 100, 40);
+        var protectedBody = Root(0, 46, 70, 30, false);
+        var distant = Root(0, 200, 80, 30);
+        var result = LocalLayoutAssist.Propose(Area, [figure, protectedBody, distant],
+            figure.Id, new(0, 0, 70, 40));
+        Assert.True(result.IsSuccess);
+        Assert.Single(result.Changes);
+        Assert.Equal(figure.Id, result.Changes[0].Id);
+        Assert.Equal(new PaperRect(0, 46, 70, 30), protectedBody.Bounds);
+        Assert.Equal(new PaperRect(0, 200, 80, 30), distant.Bounds);
+    }
+
+    [Fact]
+    public void ExpansionCannotMoveANeighborBeyondTheConfiguredTravelLimit()
+    {
+        var figure = Root(0, 0, 50, 40);
+        var body = Root(56, 0, 40, 30);
+        var result = LocalLayoutAssist.Propose(Area, [figure, body], figure.Id,
+            new(0, 0, 80, 40), new AssistOptions(MaxTravel: 20));
+        Assert.False(result.IsSuccess);
+        Assert.Empty(result.Changes);
+        Assert.Equal(new PaperRect(56, 0, 40, 30), body.Bounds);
+    }
+
+    [Fact]
+    public void FixedTargetCanOnlyBeMovedByItsExplicitUserRequestWhenIlIsDisabled()
+    {
+        var fixedPart = Root(20, 20, 40, 30, false);
+        var overlap = Root(30, 25, 40, 30, false);
+        var assisted = LocalLayoutAssist.Propose(Area, [fixedPart, overlap],
+            fixedPart.Id, new(60, 20, 40, 30));
+        Assert.False(assisted.IsSuccess);
+        Assert.Empty(assisted.Changes);
+
+        var direct = LocalLayoutAssist.Propose(Area, [fixedPart, overlap],
+            fixedPart.Id, new(60, 20, 40, 30), enabled: false);
+        Assert.True(direct.IsSuccess);
+        Assert.Equal(new AssistChange(fixedPart.Id, new(60, 20, 40, 30)),
+            Assert.Single(direct.Changes));
+    }
+
+    [Fact]
+    public void DisabledIlStillRejectsGeometryOutsideThePrintableArea()
+    {
+        var body = Root(20, 20, 40, 30);
+        var result = LocalLayoutAssist.Propose(Area, [body], body.Id,
+            new(-1, 20, 40, 30), enabled: false);
+        Assert.False(result.IsSuccess);
+        Assert.Empty(result.Changes);
+    }
+
 }
