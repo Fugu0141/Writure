@@ -32,6 +32,21 @@ public sealed class PageResizeDragTests
     }
 
     [Fact]
+    public void ClickingAResizeHandleDoesNotChangeGeometry()
+    {
+        var part = DocumentPart.Create(text: "ABCD") with { Size = new(80, 24) };
+        var snapshot = ProjectSnapshot.Create("Book") with { Parts = [part] };
+        var paper = new PaperSize(150, 150, 5);
+        var root = Assert.Single(new PaginatedLayout(new Measurer()).Arrange(snapshot, paper).Pages[0].Roots);
+        var start = new PaperPoint(root.Bounds.X + root.Bounds.Width - 3, root.Bounds.Y + root.Bounds.Height - 3);
+        var drag = new PageResizeDrag(snapshot, paper, 0, root, start, PageResizeHandle.SouthEast);
+
+        Assert.False(drag.Move(start, _ => null));
+        Assert.Equal(root.Bounds, drag.Candidate);
+        Assert.False(drag.Changed);
+    }
+
+    [Fact]
     public void FixedResizeKeepsOppositeCornerAndUpdatesPageLocalPlacement()
     {
         var part = DocumentPart.Create(text: "AB\nCD") with { Placement = new(10, 20, 40, 0) };

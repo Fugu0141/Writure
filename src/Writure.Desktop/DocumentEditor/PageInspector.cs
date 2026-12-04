@@ -639,7 +639,7 @@ internal sealed class PageInspector : Border, IDisposable
             var part = snapshot.Parts.FirstOrDefault(p => p.Id == root.PartId);
             if (part is null) continue;
             var box = transform.ToView(root.Bounds);
-            if (box.Width < 18 || box.Height < 18) continue;
+            if (box.Width < 18 || box.Height < 10) continue;
             PageResizeHandle[] handles = part.Placement is null
                 ? [PageResizeHandle.East, PageResizeHandle.South, PageResizeHandle.SouthEast]
                 : Enum.GetValues<PageResizeHandle>();

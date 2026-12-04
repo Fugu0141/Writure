@@ -109,17 +109,27 @@ public sealed class PageResizeDrag
 
     private PaperRect Calculate(PaperPoint point)
     {
+        var dx = point.X - _start.X;
+        var dy = point.Y - _start.Y;
         var left = Original.X;
         var right = Original.X + Original.Width;
         var top = Original.Y;
         var bottom = Original.Y + Original.Height;
+        if (_handle is PageResizeHandle.NorthWest or PageResizeHandle.West or PageResizeHandle.SouthWest)
+            left += dx;
+        if (_handle is PageResizeHandle.NorthEast or PageResizeHandle.East or PageResizeHandle.SouthEast)
+            right += dx;
+        if (_handle is PageResizeHandle.NorthWest or PageResizeHandle.North or PageResizeHandle.NorthEast)
+            top += dy;
+        if (_handle is PageResizeHandle.SouthWest or PageResizeHandle.South or PageResizeHandle.SouthEast)
+            bottom += dy;
         var west = _handle is PageResizeHandle.NorthWest or PageResizeHandle.West or PageResizeHandle.SouthWest;
         var east = _handle is PageResizeHandle.NorthEast or PageResizeHandle.East or PageResizeHandle.SouthEast;
         var north = _handle is PageResizeHandle.NorthWest or PageResizeHandle.North or PageResizeHandle.NorthEast;
         var south = _handle is PageResizeHandle.SouthWest or PageResizeHandle.South or PageResizeHandle.SouthEast;
 
-        var minWidth = Math.Min(MinimumWidth, _area.Width);
-        var maxWidth = Math.Min(MaximumWidth, _area.Width);
+        var minWidth = Math.Min(MinimumWidth, Original.Width);
+        var maxWidth = Math.Max(minWidth, Math.Min(MaximumWidth, _area.Width));
         if (west)
         {
             var minLeft = Math.Max(_area.X, right - maxWidth);
@@ -133,8 +143,8 @@ public sealed class PageResizeDrag
             right = Math.Clamp(point.X, minRight, maxRight);
         }
 
-        var minHeight = Math.Min(MinimumHeight, _area.Height);
-        var maxHeight = Math.Min(MaximumHeight, _area.Height);
+        var minHeight = Math.Min(MinimumHeight, Original.Height);
+        var maxHeight = Math.Max(minHeight, Math.Min(MaximumHeight, _area.Height));
         if (north)
         {
             var minTop = Math.Max(_area.Y, bottom - maxHeight);
