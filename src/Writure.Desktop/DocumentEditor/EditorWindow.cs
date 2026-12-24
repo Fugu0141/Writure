@@ -453,6 +453,11 @@ public sealed class EditorWindow : Window
             Select(id);
             var part = _session.Snapshot.Parts.First(p => p.Id == id);
             var point = e.GetPosition(_surface);
+            if (part.HasLinkedRegions && _ilToggle.IsChecked != true)
+            {
+                _status.Text = "連結本文を自由配置へ変更するには領域を解除してください。";
+                return;
+            }
             if (_ilToggle.IsChecked == true && part.Placement is not null)
             {
                 _status.Text = "自由配置パーツをILで動かすには、流し込みへ戻してください。";

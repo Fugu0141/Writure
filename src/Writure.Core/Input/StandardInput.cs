@@ -8,7 +8,7 @@ public static class StandardInput
 {
     public static DocumentPart Apply(DocumentPart previous, string text, ProjectSnapshot snapshot)
     {
-        if (previous.Kind == PartKind.Body && previous.Template is null && previous.Placement is null &&
+        if (previous.Kind == PartKind.Body && previous.Template is null && previous.Placement is null && !previous.HasLinkedRegions &&
             text == previous.Text + " ")
         {
             var rule = InputRules.Effective(snapshot).FirstOrDefault(r => r.Token == previous.Text);

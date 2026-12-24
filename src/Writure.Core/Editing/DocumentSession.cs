@@ -287,6 +287,26 @@ public sealed class DocumentSession
         Apply(Snapshot.Parts.SetItem(index, part with { Placement = placement with { Assisted = enabled } }));
     }
 
+    // Explicit region creation/change/removal, never split or duplicate source.
+    public static ProjectSnapshot ProposeLinkedRegions(ProjectSnapshot snapshot, Guid id,
+        ImmutableArray<LinkedTextRegion>? regions)
+    {
+        var part = snapshot.Parts.Single(p => p.Id == id);
+        if (part.Kind != PartKind.Body || part.Template is not null || part.Placement is not null || part.Size is not null)
+            throw new InvalidOperationException("個別寸法・固定配置のない本文を選択してください。");
+        var result = snapshot with { Parts = snapshot.Parts.SetItem(snapshot.Parts.IndexOf(part),
+            part with { LinkedRegions = regions }) };
+        result.Validate();
+        return result;
+    }
+
+    public void SetLinkedRegions(ProjectSnapshot expected, Guid id, ImmutableArray<LinkedTextRegion>? regions)
+    {
+        if (!ReferenceEquals(expected, Snapshot))
+            throw new InvalidOperationException("Document changed during region editing.");
+        ApplySnapshot(ProposeLinkedRegions(Snapshot, id, regions));
+    }
+
     // Explicit logical split, not a publication fragment. Preserve every UTF-16
     // character and the first ID; the new suffix has an independent size.
     public Guid SplitBody(ProjectSnapshot expected, Guid id, int offset, InstanceSize? secondSize = null)
@@ -294,7 +314,7 @@ public sealed class DocumentSession
         if (!ReferenceEquals(expected, Snapshot)) throw new InvalidOperationException("Document changed during split.");
         var index = IndexOf(id);
         var part = Snapshot.Parts[index];
-        if (part.Kind != PartKind.Body || part.Template is not null || part.Placement is not null ||
+        if (part.Kind != PartKind.Body || part.Template is not null || part.Placement is not null || part.HasLinkedRegions ||
             offset <= 0 || offset >= part.Text.Length ||
             !System.Globalization.StringInfo.ParseCombiningCharacters(part.Text).Contains(offset) ||
             (part.Text[offset - 1] == '\r' && part.Text[offset] == '\n'))

@@ -10,7 +10,7 @@ public static class InputCompletion
     // Completion never touches template instances, fixed placements or arbitrary prose.
     public static ImmutableArray<InputCandidate> Suggest(DocumentPart part, ProjectSnapshot snapshot)
     {
-        if (part.Kind != PartKind.Body || part.Template is not null || part.Placement is not null ||
+        if (part.Kind != PartKind.Body || part.Template is not null || part.Placement is not null || part.HasLinkedRegions ||
             string.IsNullOrEmpty(part.Text)) return [];
         var text = part.Text;
         var templates = snapshot.Definitions.GroupBy(d => d.Id)

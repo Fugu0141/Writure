@@ -28,7 +28,8 @@ public sealed class PagePartIndex
                 DrawRectangle rectangle => rectangle.PartId,
                 DrawImage image => image.PartId,
                 _ => throw new InvalidDataException("Unknown drawing command.")
-            }).Distinct().ToImmutableArray();
+            }).Concat(pages[i].LinkedFragments.IsDefaultOrEmpty ? Enumerable.Empty<Guid>() :
+                pages[i].LinkedFragments.Select(f => f.PartId)).Distinct().ToImmutableArray();
             forward.Add(parts);
             foreach (var id in parts)
             {

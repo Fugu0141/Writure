@@ -60,7 +60,8 @@ public sealed record FlowGap(Guid? After, double Y);
 public sealed record PageRoot(Guid PartId, PaperRect Bounds);
 public sealed record PageLayout(PaperSize Paper, ImmutableArray<DrawLine> Lines,
     ImmutableArray<DrawCommand> Commands = default, ImmutableArray<FlowGap> FlowGaps = default,
-    ImmutableArray<PageRoot> Roots = default);
+    ImmutableArray<PageRoot> Roots = default,
+    ImmutableArray<LinkedPageFragment> LinkedFragments = default);
 public sealed record LayoutResult(Guid ProjectId, long Revision, PageLayout? Page, string? Diagnostic)
 {
     public bool IsSuccess => Page is not null && Diagnostic is null;
@@ -107,6 +108,8 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
         var shelf = new ShelfRow(printableWidth);
         PaginatedLayoutResult Fail(string message) => new(snapshot.ProjectId, snapshot.Revision, [], message);
         FlowObstacleMap? obstacles = null;
+        ImmutableArray<LinkedPageFragment> linked = [];
+        var occupied = new Dictionary<int, PaperRect[]>();
         if (reserveAssisted)
         {
             var reserved = snapshot.Parts.Where(p => p.Placement?.Assisted == true).ToImmutableArray();
@@ -116,11 +119,18 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                 // backend. This inner pass has no obstacle recursion.
                 var measured = ArrangeCore(snapshot with { Parts = reserved }, paper, pageLimit, false);
                 if (!measured.IsSuccess) return Fail(measured.Diagnostic ?? "補助配置を計測できません。");
-                var occupied = measured.Pages.Select((p, index) => (p, index))
+                occupied = measured.Pages.Select((p, index) => (p, index))
                     .Where(item => !item.p.Roots.IsDefaultOrEmpty)
                     .ToDictionary(item => item.index, item => item.p.Roots.Select(r => r.Bounds).ToArray());
-                if (occupied.Count > 0) obstacles = new(paper, occupied);
             }
+            if (snapshot.Parts.Any(p => p.HasLinkedRegions))
+            {
+                var result = LinkedDocumentLayout.Arrange(snapshot, paper, pageLimit, measurer, occupied);
+                if (result.Diagnostic is not null) return Fail(result.Diagnostic);
+                linked = result.Fragments;
+                occupied = result.Reserved.ToDictionary(p => p.Key, p => p.Value);
+            }
+            if (occupied.Count > 0) obstacles = new(paper, occupied);
         }
 
         bool NextPage()
@@ -221,7 +231,7 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
 
         // Flow first for paint order, fixed overlay second. Only explicitly
         // Assisted overlays reserve flow space; legacy Free overlays do not.
-        foreach (var part in snapshot.Parts.Where(p => p.Placement is null)
+        foreach (var part in snapshot.Parts.Where(p => p.Placement is null && !p.HasLinkedRegions)
                      .Concat(snapshot.Parts.Where(p => p.Placement is not null)))
         {
             if (part.Placement is not null || (part.Template is null && part.Size is null)) FlushShelf();
@@ -511,10 +521,31 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
             }
         }
         FlushShelf();
-        return new(snapshot.ProjectId, snapshot.Revision,
-            pages.Select((p, i) => new PageLayout(paper, p.Lines.ToImmutable(), p.Commands.ToImmutable(),
+        // Later explicit pages must not advance the ordinary flow cursor.
+        var linkedByPage = linked.GroupBy(f => f.Fragment.PageIndex).ToDictionary(g => g.Key, g => g.ToImmutableArray());
+        if (linkedByPage.Count > 0)
+            while (pages.Count <= linkedByPage.Keys.Max())
+                pages.Add((ImmutableArray.CreateBuilder<DrawLine>(), ImmutableArray.CreateBuilder<DrawCommand>()));
+        var fixedIds = snapshot.Parts.Where(p => p.Placement is not null).Select(p => p.Id).ToHashSet();
+        bool IsFixed(DrawCommand c) => c switch
+        {
+            DrawLine line => fixedIds.Contains(line.PartId),
+            DrawRectangle rectangle => fixedIds.Contains(rectangle.PartId),
+            DrawImage image => fixedIds.Contains(image.PartId),
+            _ => false
+        };
+        return new(snapshot.ProjectId, snapshot.Revision, pages.Select((p, i) =>
+        {
+            var fragments = linkedByPage.GetValueOrDefault(i, ImmutableArray<LinkedPageFragment>.Empty);
+            // Explicit frames remain metadata; fixed overlays still paint last.
+            var drawings = fragments.IsEmpty ? p.Commands.ToImmutable() :
+                p.Commands.Where(c => !IsFixed(c)).Concat(fragments.SelectMany(f => f.Fragment.Lines))
+                    .Concat(p.Commands.Where(IsFixed)).ToImmutableArray();
+            return new PageLayout(paper, fragments.IsEmpty ? p.Lines.ToImmutable() :
+                drawings.OfType<DrawLine>().ToImmutableArray(), drawings,
                 gaps.TryGetValue(i, out var list) ? list.ToImmutableArray() : [],
-                roots.TryGetValue(i, out var rootList) ? rootList.ToImmutableArray() : [])).ToImmutableArray(), null);
+                roots.TryGetValue(i, out var rootList) ? rootList.ToImmutableArray() : [], fragments);
+        }).ToImmutableArray(), null);
     }
 
     // Preserve the source; CRLF/CR and tabs are normalized only for the output.

@@ -7,6 +7,9 @@ public sealed record PageInputRegion(PaperRect Bounds, TextStyle Style, int Sour
     // region is a projection only; it never becomes a stored text fragment.
     public static PageInputRegion? Find(PageLayout page, ITextMeasurer measurer, Guid partId, Guid? fieldId)
     {
+        // Until region-aware editing is connected, use whole-source fallback.
+        if (!page.LinkedFragments.IsDefaultOrEmpty && page.LinkedFragments.Any(f => f.PartId == partId))
+            return null;
         var lines = page.Lines.Where(l => l.PartId == partId && l.Source is { } source &&
             source.FieldId == fieldId && l.InputWidth is > 0).ToArray();
         if (lines.Length == 0) return null;

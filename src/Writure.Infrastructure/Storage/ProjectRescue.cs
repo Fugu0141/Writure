@@ -52,10 +52,11 @@ public sealed partial class JsonProjectStore
             var file = path + ".recovery.json";
             AtomicJson.RejectLinks(file);
             var draft = AtomicJson.Read<RecoveryEnvelope>(file);
-            if (draft.FormatVersion is not (9 or 10 or 11 or FormatVersion) || draft.Snapshot is null ||
+            if (draft.FormatVersion is not (9 or 10 or 11 or 12 or FormatVersion) || draft.Snapshot is null ||
                 (draft.FormatVersion == 9 && draft.Snapshot.SpatialFlow) ||
                 (draft.FormatVersion < 11 && draft.Snapshot.Parts.Any(p => p.Size is not null)) ||
-                (draft.FormatVersion < 12 && draft.Snapshot.Parts.Any(p => p.Placement?.Assisted == true)) || !Guid.TryParseExact(draft.BaseGeneration, "N", out _))
+                (draft.FormatVersion < 12 && draft.Snapshot.Parts.Any(p => p.Placement?.Assisted == true)) ||
+                (draft.FormatVersion < 13 && draft.Snapshot.Parts.Any(p => p.HasLinkedRegions)) || !Guid.TryParseExact(draft.BaseGeneration, "N", out _))
                 throw new InvalidDataException("未対応の回復データです。");
             snapshot = draft.Snapshot ?? throw new InvalidDataException("回復データに文書がありません。");
             snapshot.Validate();

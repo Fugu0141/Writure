@@ -10,7 +10,7 @@ public static class NamedInput
 {
     public static bool IsLivePrefix(DocumentPart previous, string text, ProjectSnapshot snapshot)
     {
-        if (previous.Kind != PartKind.Body || previous.Template is not null || previous.Placement is not null ||
+        if (previous.Kind != PartKind.Body || previous.Template is not null || previous.Placement is not null || previous.HasLinkedRegions ||
             !previous.Text.StartsWith('@') || text != previous.Text + " ") return false;
         var name = previous.Text[1..];
         return snapshot.Definitions.GroupBy(d => d.Id).Select(g => g.MaxBy(d => d.Version)!)
@@ -19,7 +19,7 @@ public static class NamedInput
 
     public static DocumentPart Convert(DocumentPart source, string input, ProjectSnapshot snapshot)
     {
-        if (source.Kind != PartKind.Body || source.Template is not null || source.Placement is not null)
+        if (source.Kind != PartKind.Body || source.Template is not null || source.Placement is not null || source.HasLinkedRegions)
             throw new InvalidOperationException("流し込み本文のみ名前付き入力に変換できます。");
         var lines = input.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         if (!lines[0].StartsWith('@')) throw new InvalidDataException("@パーツ名 を入力してください。");

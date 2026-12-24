@@ -30,13 +30,19 @@ public sealed record InstanceSize(double Width, double Height)
 }
 
 public sealed record DocumentPart(Guid Id, PartKind Kind, string Text, FixedPlacement? Placement = null, TemplateReference? Template = null,
-    ImmutableArray<FieldValue>? FieldValues = null, InstanceSize? Size = null)
+    ImmutableArray<FieldValue>? FieldValues = null, InstanceSize? Size = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ImmutableArray<LinkedTextRegion>? LinkedRegions = null)
 {
+    [JsonIgnore]
+    public bool HasLinkedRegions => LinkedRegions is not null;
+
     public static DocumentPart Create(PartKind kind = PartKind.Body, string text = "") =>
         new(Guid.NewGuid(), kind, text);
 
     public bool ContentEquals(DocumentPart other) => Id == other.Id && Kind == other.Kind &&
         Text == other.Text && Placement == other.Placement && Template == other.Template && Size == other.Size &&
+        (LinkedRegions is { } regions ? other.LinkedRegions is { } rhsRegions && regions.SequenceEqual(rhsRegions)
+            : other.LinkedRegions is null) &&
         (FieldValues is { } values ? other.FieldValues is { } rhs && values.SequenceEqual(rhs)
             : other.FieldValues is null);
 }
@@ -88,12 +94,36 @@ public sealed record ProjectSnapshot(Guid ProjectId, string Name, long Revision,
         }
         InputRules.Validate(this);
         var ids = new HashSet<Guid>();
+        var regionIds = new HashSet<Guid>();
+        var regionPages = new Dictionary<int, List<LinkedTextRegion>>();
         foreach (var part in Parts)
         {
             if (part is null || part.Id == Guid.Empty || !ids.Add(part.Id) ||
                 !Enum.IsDefined(part.Kind) || part.Text is null)
                 throw new InvalidDataException("Invalid or duplicate document part.");
             part.Placement?.Validate();
+            if (part.LinkedRegions is { } regions)
+            {
+                if (part.Kind != PartKind.Body || part.Template is not null || part.Placement is not null ||
+                    part.Size is not null || regions.IsDefaultOrEmpty || regions.Length > LinkedTextRegion.MaxRegions)
+                    throw new InvalidDataException("連結領域は個別寸法・固定配置のない本文にのみ設定できます。");
+                var lastPage = -1;
+                foreach (var region in regions)
+                {
+                    if (region is null) throw new InvalidDataException("連結本文領域がありません。");
+                    region.Validate();
+                    if (!regionIds.Add(region.Id) || region.PageIndex < lastPage)
+                        throw new InvalidDataException("連結本文領域IDまたはページ順が不正です。");
+                    lastPage = region.PageIndex;
+                    if (!regionPages.TryGetValue(region.PageIndex, out var previous))
+                        regionPages.Add(region.PageIndex, previous = []);
+                    if (previous.Any(r => r.X < region.X + region.Width - 0.00001 &&
+                        r.X + r.Width > region.X + 0.00001 &&
+                        r.Y < region.Y + region.Height - 0.00001 && r.Y + r.Height > region.Y + 0.00001))
+                        throw new InvalidDataException("連結本文領域が重なっています。");
+                    previous.Add(region);
+                }
+            }
             if (part.Template is { } reference) GetTemplate(reference).ValidateInstance(part);
             else
             {
