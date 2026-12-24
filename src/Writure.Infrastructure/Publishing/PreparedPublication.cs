@@ -68,6 +68,15 @@ public sealed class PreparedPublication : IDisposable
         return new PaginatedLayout(_backend).Arrange(candidate, PaperSize.A4);
     }
 
+    public PageResizePlan ArrangeAssistedResize(PageResizeDrag drag, PaperRect desired, bool enabled)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!ReferenceEquals(drag.Snapshot, _snapshot))
+            throw new InvalidOperationException("文書が変更されました。");
+        return PageResizeAssist.Propose(drag, desired, Pages[drag.PageIndex], enabled,
+            snapshot => new PaginatedLayout(_backend).Arrange(snapshot, PaperSize.A4));
+    }
+
     public byte[] RenderLayout(PageLayout page)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

@@ -48,7 +48,7 @@ public sealed class PageFreeDrag
         var width = Math.Min(Root.Width, Paper.Width - 2 * Paper.Margin);
         // Unlike the continuous editor, the physical page knows actual height.
         var next = new FixedPlacement(Math.Clamp(x, 0, Math.Max(0, Paper.Width - 2 * Paper.Margin - width)),
-            Math.Clamp(y, 0, Math.Max(0, FreePlacement.PageHeight(Paper) - Root.Height)), width, PageIndex);
+            Math.Clamp(y, 0, Math.Max(0, FreePlacement.PageHeight(Paper) - Root.Height)), width, PageIndex, _original?.Assisted == true);
         if (Candidate == next) return false;
         Candidate = next;
         return true;

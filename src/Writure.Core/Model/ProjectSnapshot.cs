@@ -9,7 +9,7 @@ public enum PartKind { Body = 0, Heading = 1 }
 
 // Fixed coordinates are relative to a physical page's printable upper-left corner.
 // The zero-based page index defaults to page one for legacy projects.
-public sealed record FixedPlacement(double X, double Y, double Width, int PageIndex = 0)
+public sealed record FixedPlacement(double X, double Y, double Width, int PageIndex = 0, bool Assisted = false)
 {
     public const int MaxPageCount = 2000;
     public void Validate()

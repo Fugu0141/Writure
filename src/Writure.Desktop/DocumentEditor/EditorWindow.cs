@@ -124,6 +124,7 @@ public sealed class EditorWindow : Window
                 : "IL OFF：ハンドルをドラッグして自由配置します。切替だけでは配置は変わりません。";
         };
         AddButton(toolbar, "流し込みへ戻す", ReturnToFlow);
+        AddButton(toolbar, "選択パーツの補助配置 ON/OFF", ToggleAssistedPlacement);
         AddButton(toolbar, "横並び組版 ON/OFF", ToggleSpatialFlow);
         var guides = new CheckBox { Content = "配置境界" };
         guides.Click += (_, _) =>
@@ -473,7 +474,7 @@ public sealed class EditorWindow : Window
                 var width = part.Placement?.Width ?? (part.Template is { } reference ? _session.Snapshot.GetInstanceTemplate(part).Width : part.Size?.Width ?? 180);
                 _freeCandidate = FreePlacement.FromSurface(PaperSize.A4,
                     (point.X - _grabOffset.X + 26) / DipPerPoint,
-                    (point.Y - _grabOffset.Y) / DipPerPoint, width);
+                    (point.Y - _grabOffset.Y) / DipPerPoint, width) with { Assisted = part.Placement?.Assisted == true };
                 _ghost = new Border
                 {
                     Width = _freeCandidate.Width * DipPerPoint, Height = Math.Max(36, row.Bounds.Height),
@@ -528,7 +529,7 @@ public sealed class EditorWindow : Window
         {
             _freeCandidate = FreePlacement.FromSurface(PaperSize.A4,
                 (point.X - _grabOffset.X + 26) / DipPerPoint,
-                (point.Y - _grabOffset.Y) / DipPerPoint, candidate.Width);
+                (point.Y - _grabOffset.Y) / DipPerPoint, candidate.Width) with { Assisted = candidate.Assisted };
             PositionGhost();
         }
     }
@@ -638,6 +639,19 @@ public sealed class EditorWindow : Window
         _status.Text = $"{page} ページへ自由配置しました。固定座標として保存します。";
     });
 
+    private void ToggleAssistedPlacement() => RunCommand(() =>
+    {
+        if (_selected is not Guid id) return;
+        var snapshot = _session.Snapshot;
+        var part = snapshot.Parts.Single(p => p.Id == id);
+        if (part.Placement is not { } placement)
+            throw new InvalidOperationException("先にIL OFFでパーツを紙面へ自由配置してください。");
+        _session.SetAssistedPlacement(snapshot, id, !placement.Assisted);
+        RenderParts(id, false);
+        _status.Text = placement.Assisted ? "補助配置 OFF：他パーツの操作では移動しません。"
+            : "補助配置 ON：同一ページの固定パーツをILでリサイズする時、近傍移動の候補になります。";
+    });
+
     private void ReturnToFlow() => RunCommand(() =>
     {
         if (_selected is not Guid id) return;
@@ -690,19 +704,30 @@ public sealed class EditorWindow : Window
         }
     }
 
-    private void CommitPaperResize(ProjectSnapshot snapshot, Guid id, InstanceSize size, FixedPlacement? placement)
+    private void CommitPaperResize(PageResizeDrag drag, PageResizePlan preview)
     {
         FlushInputs();
-        if (!ReferenceEquals(snapshot, _session.Snapshot))
+        if (!ReferenceEquals(drag.Snapshot, _session.Snapshot))
             throw new InvalidOperationException("文書が変更されました。最新の紙面からやり直してください。");
-        var proposed = DocumentSession.ProposeInstanceGeometry(snapshot, id, size, placement);
-        // Verify the complete publication before committing the one undoable edit.
-        using (PreparedPublication.Create(proposed, _lease)) { }
-        _session.SetInstanceGeometry(snapshot, id, size, placement);
-        try { RenderParts(id, false); _discardButton.IsVisible = false; }
+        // Rebuild the plan using a fresh complete publication and reject
+        // a changed measurement or changed neighbor set before any commit.
+        using var publication = PreparedPublication.Create(drag.Snapshot, _lease);
+        var plan = publication.ArrangeAssistedResize(drag, drag.Candidate, _ilToggle.IsChecked == true);
+        if (!plan.IsSuccess || !preview.IsSuccess || !plan.Moves.SequenceEqual(preview.Moves) ||
+            !plan.Page!.Roots.SequenceEqual(preview.Page!.Roots))
+            throw new InvalidOperationException(plan.Diagnostic ?? "リサイズ候補が変化しました。やり直してください。");
+        _session.SetAssistedResize(drag.Snapshot, drag.PartId, drag.SizeFor(drag.Candidate),
+            drag.PlacementFor(drag.Candidate), plan.Moves);
+        try
+        {
+            RenderParts(drag.PartId, false);
+            _discardButton.IsVisible = false;
+            _status.Text = plan.Moves.IsEmpty ? "寸法を確定しました。" :
+                $"寸法と近傍パーツ {plan.Moves.Length} 個の位置を確定しました。";
+        }
         catch (Exception ex)
         {
-            _status.Text = "寸法は確定済みですが表示更新に失敗しました: " + ex.Message;
+            _status.Text = "寸法と配置は確定済みですが表示更新に失敗しました: " + ex.Message;
             UpdateState();
         }
     }

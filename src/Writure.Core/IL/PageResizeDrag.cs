@@ -144,7 +144,7 @@ public sealed class PageResizeDrag
         return null;
     }
 
-    private static bool HasIncompleteRoots(PageLayout page)
+    internal static bool HasIncompleteRoots(PageLayout page)
     {
         if (page.Roots.IsDefault) return true;
         var complete = page.Roots.Select(r => r.PartId).ToHashSet();
@@ -160,7 +160,7 @@ public sealed class PageResizeDrag
         return drawn.Any(id => !complete.Contains(id));
     }
 
-    private static bool Overlap(PaperRect a, PaperRect b) =>
+    internal static bool Overlap(PaperRect a, PaperRect b) =>
         a.X < b.X + b.Width - 0.00001 && a.X + a.Width > b.X + 0.00001 &&
         a.Y < b.Y + b.Height - 0.00001 && a.Y + a.Height > b.Y + 0.00001;
 

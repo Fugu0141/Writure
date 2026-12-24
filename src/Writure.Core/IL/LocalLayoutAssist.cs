@@ -22,7 +22,8 @@ public static class LocalLayoutAssist
     private const double Epsilon = 0.00001;
 
     public static AssistResult Propose(PaperRect area, IReadOnlyList<AssistRoot> roots,
-        Guid targetId, PaperRect desired, AssistOptions? options = null, bool enabled = true)
+        Guid targetId, PaperRect desired, AssistOptions? options = null, bool enabled = true,
+        bool preserveExistingOverlaps = false)
     {
         var opt = options ?? new();
         if (!Valid(area) || !Valid(desired) || opt.MaxNeighbors is < 0 or > 16 ||
@@ -48,7 +49,8 @@ public static class LocalLayoutAssist
         {
             var map = others.ToDictionary(r => r.Id, r => r.Bounds);
             map.Add(targetId, candidate);
-            var blocked = others.Where(r => Overlap(candidate, r.Bounds))
+            var blocked = others.Where(r => Overlap(candidate, r.Bounds) &&
+                    (!preserveExistingOverlaps || !Overlap(target.Bounds, r.Bounds)))
                 .OrderBy(r => Separation(target.Bounds, r.Bounds))
                 .ThenBy(r => r.Bounds.Y).ThenBy(r => r.Bounds.X).ThenBy(r => r.Id).ToArray();
             if (blocked.Length > opt.MaxNeighbors ||

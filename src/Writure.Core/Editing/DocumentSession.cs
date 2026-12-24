@@ -182,7 +182,8 @@ public sealed class DocumentSession
         size.Validate();
         var part = snapshot.Parts.FirstOrDefault(p => p.Id == id)
             ?? throw new ArgumentException("Unknown document part.", nameof(id));
-        if ((part.Placement is null) != (placement is null))
+        if ((part.Placement is null) != (placement is null) ||
+            part.Placement?.Assisted != placement?.Assisted)
             throw new InvalidOperationException("リサイズ中に配置状態を変更することはできません。");
         placement?.Validate();
         var proposed = snapshot with
@@ -200,6 +201,53 @@ public sealed class DocumentSession
         if (!ReferenceEquals(expected, Snapshot))
             throw new InvalidOperationException("Document changed during resize.");
         ApplySnapshot(ProposeInstanceGeometry(Snapshot, id, size, placement));
+    }
+
+    // Resize and opt-in neighbor relocation share one validated snapshot and history entry.
+    public static ProjectSnapshot ProposeAssistedResize(ProjectSnapshot snapshot, Guid id,
+        InstanceSize size, FixedPlacement? placement, ImmutableArray<AssistedMove> moves)
+    {
+        if (moves.IsDefault || moves.Length > 4 || moves.Select(m => m.Id).Distinct().Count() != moves.Length)
+            throw new ArgumentException("補助移動の候補が不正です。");
+        var original = snapshot.Parts.Single(p => p.Id == id).Placement;
+        if (original?.Assisted != placement?.Assisted || original?.PageIndex != placement?.PageIndex)
+            throw new InvalidOperationException("リサイズ中に配置方式またはページを変更できません。");
+        var proposed = ProposeInstanceGeometry(snapshot, id, size, placement);
+        if (moves.Length > 0 && original is null)
+            throw new InvalidOperationException("固定座標のリサイズのみ近傍移動を利用できます。");
+        foreach (var move in moves)
+        {
+            var part = snapshot.Parts.SingleOrDefault(p => p.Id == move.Id);
+            if (move.Id == id || part is null || part.Placement is not { Assisted: true } neighbor ||
+                neighbor.PageIndex != original?.PageIndex)
+                throw new InvalidOperationException("明示的に補助配置にした同一ページのパーツだけ移動できます。");
+            var next = neighbor with { X = move.X, Y = move.Y };
+            next.Validate();
+            proposed = proposed with
+            {
+                Parts = proposed.Parts.SetItem(snapshot.Parts.IndexOf(part), part with { Placement = next })
+            };
+        }
+        proposed.Validate();
+        return proposed;
+    }
+
+    public void SetAssistedResize(ProjectSnapshot expected, Guid id, InstanceSize size,
+        FixedPlacement? placement, ImmutableArray<AssistedMove> moves)
+    {
+        if (!ReferenceEquals(expected, Snapshot))
+            throw new InvalidOperationException("Document changed during resize.");
+        ApplySnapshot(ProposeAssistedResize(Snapshot, id, size, placement, moves));
+    }
+
+    public void SetAssistedPlacement(ProjectSnapshot expected, Guid id, bool enabled)
+    {
+        if (!ReferenceEquals(expected, Snapshot))
+            throw new InvalidOperationException("Document changed during placement.");
+        var index = IndexOf(id);
+        var part = Snapshot.Parts[index];
+        var placement = part.Placement ?? throw new InvalidOperationException("先にパーツを自由配置してください。");
+        Apply(Snapshot.Parts.SetItem(index, part with { Placement = placement with { Assisted = enabled } }));
     }
 
     // Explicit logical split, not a publication fragment. Preserve every UTF-16
