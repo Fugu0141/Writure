@@ -110,4 +110,88 @@ public sealed class PageResizeDragTests
         Assert.True(session.Undo());
         Assert.True(snapshot.DocumentEquals(session.Snapshot));
     }
+
+    [Fact]
+    public void MeasuredTextGrowthCannotIntroduceNewFixedCollision()
+    {
+        var target = DocumentPart.Create(text: "ABCDEFGH") with
+        {
+            Placement = new(0, 0, 80), Size = new(80, 10)
+        };
+        var neighbor = DocumentPart.Create(text: "A") with { Placement = new(0, 25, 30) };
+        var snapshot = ProjectSnapshot.Create("Book") with { Parts = [target, neighbor] };
+        var paper = new PaperSize(150, 150, 5);
+        var layout = new PaginatedLayout(new Measurer());
+        var before = layout.Arrange(snapshot, paper).Pages[0];
+        var root = before.Roots.Single(r => r.PartId == target.Id);
+        var drag = new PageResizeDrag(snapshot, paper, 0, root, new(85, 10), PageResizeHandle.East);
+        var desired = root.Bounds with { Width = 20 };
+        var proposed = DocumentSession.ProposeInstanceGeometry(snapshot, target.Id,
+            drag.SizeFor(desired), drag.PlacementFor(desired));
+        var result = layout.Arrange(proposed, paper);
+        Assert.True(result.IsSuccess);
+        var after = result.Pages[0];
+        Assert.True(after.Roots.Single(r => r.PartId == target.Id).Bounds.Height > desired.Height);
+
+        Assert.NotNull(drag.ValidateMeasured(before, after, rejectNewCollisions: true));
+        Assert.Null(drag.ValidateMeasured(before, after, rejectNewCollisions: false));
+    }
+
+    [Fact]
+    public void NorthResizeRejectsMeasuredGrowthThatMovesTheSouthAnchor()
+    {
+        var part = DocumentPart.Create(text: "AB\nCD") with { Placement = new(10, 20, 40) };
+        var snapshot = ProjectSnapshot.Create("Book") with { Parts = [part] };
+        var paper = new PaperSize(100, 100, 5);
+        var layout = new PaginatedLayout(new Measurer());
+        var before = layout.Arrange(snapshot, paper).Pages[0];
+        var root = Assert.Single(before.Roots);
+        var drag = new PageResizeDrag(snapshot, paper, 0, root, new(35, root.Bounds.Y), PageResizeHandle.North);
+        var desired = root.Bounds with { Y = root.Bounds.Y + 5, Height = root.Bounds.Height - 5 };
+        var proposed = DocumentSession.ProposeInstanceGeometry(snapshot, part.Id,
+            drag.SizeFor(desired), drag.PlacementFor(desired));
+        var result = layout.Arrange(proposed, paper);
+        Assert.True(result.IsSuccess);
+
+        Assert.NotNull(drag.ValidateMeasured(before, result.Pages[0], rejectNewCollisions: false));
+    }
+
+    [Fact]
+    public void FixedCollisionGatePreservesIntentionalExistingOverlap()
+    {
+        var first = DocumentPart.Create(text: "AB") with { Placement = new(10, 10, 40) };
+        var second = DocumentPart.Create(text: "CD") with { Placement = new(20, 10, 40) };
+        var snapshot = ProjectSnapshot.Create("Book") with { Parts = [first, second] };
+        var paper = new PaperSize(100, 100, 5);
+        var layout = new PaginatedLayout(new Measurer());
+        var before = layout.Arrange(snapshot, paper).Pages[0];
+        var root = before.Roots.Single(r => r.PartId == first.Id);
+        var drag = new PageResizeDrag(snapshot, paper, 0, root, new(55, 20), PageResizeHandle.East);
+        var desired = root.Bounds with { Width = 45 };
+        var proposed = DocumentSession.ProposeInstanceGeometry(snapshot, first.Id,
+            drag.SizeFor(desired), drag.PlacementFor(desired));
+        var result = layout.Arrange(proposed, paper);
+        Assert.True(result.IsSuccess);
+
+        Assert.Null(drag.ValidateMeasured(before, result.Pages[0], rejectNewCollisions: true));
+    }
+
+    [Fact]
+    public void ResizeCannotSilentlyMoveAFlowRootToAnotherPageOrRow()
+    {
+        var first = DocumentPart.Create(text: "AB") with { Size = new(70, 20) };
+        var second = DocumentPart.Create(text: "CD") with { Size = new(40, 20) };
+        var snapshot = ProjectSnapshot.Create("Book") with { Parts = [first, second], SpatialFlow = true };
+        var paper = new PaperSize(150, 150, 5);
+        var layout = new PaginatedLayout(new Measurer());
+        var before = layout.Arrange(snapshot, paper).Pages[0];
+        var root = before.Roots.Single(r => r.PartId == second.Id);
+        var drag = new PageResizeDrag(snapshot, paper, 0, root, new(121, 15), PageResizeHandle.East);
+        var proposed = DocumentSession.ProposeInstanceGeometry(snapshot, second.Id, new(80, 20), null);
+        var result = layout.Arrange(proposed, paper);
+        Assert.True(result.IsSuccess);
+
+        Assert.NotNull(drag.ValidateMeasured(before, result.Pages[0], rejectNewCollisions: false));
+        Assert.NotNull(drag.ValidateMeasured(before, before with { Roots = [before.Roots[0]] }, rejectNewCollisions: false));
+    }
 }

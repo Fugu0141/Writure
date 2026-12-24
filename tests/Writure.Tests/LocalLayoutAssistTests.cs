@@ -137,4 +137,49 @@ public sealed class LocalLayoutAssistTests
         Assert.Empty(result.Changes);
     }
 
+
+    [Fact]
+    public void ShrinkingFromWestCanFillTheNewLeftStrip()
+    {
+        var figure = Root(30, 30, 100, 40);
+        var body = Root(30, 76, 40, 30);
+        var result = LocalLayoutAssist.Propose(Area, [figure, body], figure.Id, new(60, 30, 70, 40));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(new PaperRect(14, 30, 40, 30), result.Changes.Single(c => c.Id == body.Id).Bounds);
+    }
+
+    [Fact]
+    public void ShrinkingFromNorthCanFillTheNewTopStrip()
+    {
+        var figure = Root(0, 70, 100, 80);
+        var body = Root(106, 70, 40, 30);
+        var result = LocalLayoutAssist.Propose(Area, [figure, body], figure.Id, new(0, 110, 100, 40));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(new PaperRect(0, 74, 40, 30), result.Changes.Single(c => c.Id == body.Id).Bounds);
+    }
+
+    [Fact]
+    public void ShrinkingFromSouthCanFillTheNewBottomStrip()
+    {
+        var figure = Root(0, 70, 100, 80);
+        var body = Root(106, 90, 40, 30);
+        var result = LocalLayoutAssist.Propose(Area, [figure, body], figure.Id, new(0, 70, 100, 40));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(new PaperRect(0, 116, 40, 30), result.Changes.Single(c => c.Id == body.Id).Bounds);
+    }
+
+    [Fact]
+    public void ShrinkDoesNotPullARootThatOverlappedTheOriginalTarget()
+    {
+        var figure = Root(30, 30, 100, 40);
+        var body = Root(32, 35, 20, 20);
+        var result = LocalLayoutAssist.Propose(Area, [figure, body], figure.Id, new(60, 30, 70, 40));
+
+        Assert.True(result.IsSuccess);
+        Assert.Single(result.Changes);
+        Assert.Equal(figure.Id, result.Changes[0].Id);
+    }
 }

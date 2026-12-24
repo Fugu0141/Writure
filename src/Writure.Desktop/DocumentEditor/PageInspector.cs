@@ -708,43 +708,23 @@ internal sealed class PageInspector : Border, IDisposable
             if (!ReferenceEquals(drag.Snapshot, _rendered) || !IsCurrent)
                 return "文書が変更されました。最新の紙面からやり直してください。";
 
-            if (_ilEnabled && drag.IsFixed)
+            // Returning to the initial pointer position should reproduce the exact
+            // original paper without creating an explicit size on an untouched part.
+            var originalPage = publication.Pages[_page];
+            if (desired == drag.Original)
             {
-                var originalPage = publication.Pages[_page];
-                var complete = originalPage.Roots.Select(r => r.PartId).ToHashSet();
-                var drawn = originalPage.Commands.IsDefault
-                    ? originalPage.Lines.Select(line => line.PartId).Distinct()
-                    : originalPage.Commands.Select(command => command switch
-                    {
-                        DrawLine line => line.PartId,
-                        DrawImage image => image.PartId,
-                        DrawRectangle rectangle => rectangle.PartId,
-                        _ => Guid.Empty
-                    }).Where(id => id != Guid.Empty).Distinct();
-                if (drawn.Any(id => !complete.Contains(id)))
-                    return "このページには分割されたパーツがあるため、ILの衝突判定ができません。IL OFFで確認してください。";
-                static bool Overlap(PaperRect a, PaperRect b) =>
-                    a.X < b.X + b.Width - 0.00001 && a.X + a.Width > b.X + 0.00001 &&
-                    a.Y < b.Y + b.Height - 0.00001 && a.Y + a.Height > b.Y + 0.00001;
-                // Preserve overlaps that already existed; IL only prevents this
-                // resize from introducing a new collision with another root.
-                var existing = originalPage.Roots.Where(r => r.PartId != drag.PartId &&
-                    Overlap(r.Bounds, drag.Original)).Select(r => r.PartId).ToHashSet();
-                var roots = originalPage.Roots.Where(r => r.PartId == drag.PartId || !existing.Contains(r.PartId))
-                    .Select(r => new AssistRoot(r.PartId, r.Bounds, r.PartId == drag.PartId)).ToArray();
-                var area = new PaperRect(originalPage.Paper.Margin, originalPage.Paper.Margin,
-                    originalPage.Paper.Width - 2 * originalPage.Paper.Margin,
-                    originalPage.Paper.Height - 2 * originalPage.Paper.Margin);
-                var assist = LocalLayoutAssist.Propose(area, roots, drag.PartId, desired,
-                    new AssistOptions(MaxNeighbors: 0));
-                if (!assist.IsSuccess) return assist.Diagnostic;
+                _resizePreview = originalPage;
+                return null;
             }
 
             var result = publication.ArrangeGeometryPreview(drag.PartId, drag.SizeFor(desired),
                 drag.PlacementFor(desired));
             if (!result.IsSuccess) return result.Diagnostic ?? "この寸法では組版できません。";
             if (_page >= result.Pages.Length) return "変更後のページが存在しません。";
-            _resizePreview = result.Pages[_page];
+            var measuredPage = result.Pages[_page];
+            var diagnostic = drag.ValidateMeasured(originalPage, measuredPage, _ilEnabled && drag.IsFixed);
+            if (diagnostic is not null) return diagnostic;
+            _resizePreview = measuredPage;
             return null;
         }
         catch (Exception ex) { return ex.Message; }

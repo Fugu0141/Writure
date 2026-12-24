@@ -137,12 +137,18 @@ public static class LocalLayoutAssist
                      Separation(before, r.Bounds) <= opt.Neighborhood))
         {
             var r = root.Bounds;
-            if (after.Width < before.Width - Epsilon && r.Y >= Bottom(before) - Epsilon &&
-                r.X < Right(before) && Right(r) > before.X)
+            // A resize may release any of the four edges, depending on the
+            // user's handle. Only an edge moved inward opens a new strip.
+            // Do not pull a root already overlapping the original target.
+            if (Overlap(before, r)) continue;
+            if (Right(after) < Right(before) - Epsilon)
                 Consider(r with { X = Right(after) + opt.Gap, Y = after.Y });
-            if (after.Height < before.Height - Epsilon && r.X >= Right(before) - Epsilon &&
-                r.Y < Bottom(before) && Bottom(r) > before.Y)
+            if (after.X > before.X + Epsilon)
+                Consider(r with { X = after.X - opt.Gap - r.Width, Y = after.Y });
+            if (Bottom(after) < Bottom(before) - Epsilon)
                 Consider(r with { X = after.X, Y = Bottom(after) + opt.Gap });
+            if (after.Y > before.Y + Epsilon)
+                Consider(r with { X = after.X, Y = after.Y - opt.Gap - r.Height });
 
             void Consider(PaperRect next)
             {

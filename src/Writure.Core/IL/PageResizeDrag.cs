@@ -107,6 +107,63 @@ public sealed class PageResizeDrag
         }
         : null;
 
+    // Validate actual measured bounds, not the pointer's requested size.
+    // Text and adaptive templates can grow during measurement, and a shelf
+    // reflow can change a root's anchor even when the request was in bounds.
+    public string? ValidateMeasured(PageLayout before, PageLayout after, bool rejectNewCollisions)
+    {
+        if (before.Paper != Paper || after.Paper != Paper)
+            return "変更前後の用紙が一致しません。";
+        if (after.Roots.IsDefault)
+            return "変更後の配置情報がありません。";
+        var root = after.Roots.SingleOrDefault(r => r.PartId == PartId);
+        if (root is null)
+            return "変更後のパーツがこのページ内の単一領域に収まりません。";
+        var actual = root.Bounds;
+        if (!new[] { actual.X, actual.Y, actual.Width, actual.Height }.All(double.IsFinite) ||
+            actual.Width <= 0 || actual.Height <= 0 || !Inside(_area, actual))
+            return "再計測したパーツが印刷可能域の外にあります。";
+
+        var west = _handle is PageResizeHandle.NorthWest or PageResizeHandle.West or PageResizeHandle.SouthWest;
+        var north = _handle is PageResizeHandle.NorthWest or PageResizeHandle.North or PageResizeHandle.NorthEast;
+        var originalX = west ? Original.X + Original.Width : Original.X;
+        var actualX = west ? actual.X + actual.Width : actual.X;
+        var originalY = north ? Original.Y + Original.Height : Original.Y;
+        var actualY = north ? actual.Y + actual.Height : actual.Y;
+        if (Math.Abs(actualX - originalX) > 0.00001 || Math.Abs(actualY - originalY) > 0.00001)
+            return "再計測後にリサイズの基準辺を維持できません。";
+
+        if (!rejectNewCollisions) return null;
+        if (HasIncompleteRoots(before) || HasIncompleteRoots(after))
+            return "このページには分割されたパーツがあるため、ILの衝突判定ができません。IL OFFで確認してください。";
+
+        var existing = before.Roots.Where(r => r.PartId != PartId && Overlap(r.Bounds, Original))
+            .Select(r => r.PartId).ToHashSet();
+        if (after.Roots.Any(r => r.PartId != PartId && !existing.Contains(r.PartId) && Overlap(r.Bounds, actual)))
+            return "再計測後に別のパーツとの新しい重なりが生じます。";
+        return null;
+    }
+
+    private static bool HasIncompleteRoots(PageLayout page)
+    {
+        if (page.Roots.IsDefault) return true;
+        var complete = page.Roots.Select(r => r.PartId).ToHashSet();
+        var drawn = page.Commands.IsDefault
+            ? page.Lines.Select(line => line.PartId)
+            : page.Commands.Select(command => command switch
+            {
+                DrawLine line => line.PartId,
+                DrawImage image => image.PartId,
+                DrawRectangle rectangle => rectangle.PartId,
+                _ => Guid.Empty
+            });
+        return drawn.Any(id => !complete.Contains(id));
+    }
+
+    private static bool Overlap(PaperRect a, PaperRect b) =>
+        a.X < b.X + b.Width - 0.00001 && a.X + a.Width > b.X + 0.00001 &&
+        a.Y < b.Y + b.Height - 0.00001 && a.Y + a.Height > b.Y + 0.00001;
+
     private PaperRect Calculate(PaperPoint point)
     {
         var dx = point.X - _start.X;
