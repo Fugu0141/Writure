@@ -240,6 +240,43 @@ public sealed class DocumentSession
         ApplySnapshot(ProposeAssistedResize(Snapshot, id, size, placement, moves));
     }
 
+    // Explicit conversion or same-page move, including only opted-in neighbors.
+    public static ProjectSnapshot ProposeAssistedPlacement(ProjectSnapshot snapshot, Guid id,
+        FixedPlacement placement, ImmutableArray<AssistedMove> moves)
+    {
+        if (!placement.Assisted || moves.IsDefault || moves.Length > 4 ||
+            moves.Select(m => m.Id).Distinct().Count() != moves.Length)
+            throw new ArgumentException("補助配置の候補が不正です。");
+        var part = snapshot.Parts.Single(p => p.Id == id);
+        if (part.Placement is { } old &&
+            (old.PageIndex != placement.PageIndex || old.Width != placement.Width ||
+             (!old.Assisted && (old.X != placement.X || old.Y != placement.Y))))
+            throw new InvalidOperationException("配置切替や移動でページ・寸法を変更できません。");
+        if (part.Placement?.Assisted != true && !moves.IsEmpty)
+            throw new InvalidOperationException("配置切替では近傍を移動できません。");
+        var parts = snapshot.Parts.SetItem(snapshot.Parts.IndexOf(part), part with { Placement = placement });
+        foreach (var move in moves)
+        {
+            var neighbor = snapshot.Parts.SingleOrDefault(p => p.Id == move.Id);
+            if (move.Id == id || neighbor?.Placement is not { Assisted: true } at ||
+                at.PageIndex != placement.PageIndex)
+                throw new InvalidOperationException("同一ページの補助配置だけ移動できます。");
+            parts = parts.SetItem(snapshot.Parts.IndexOf(neighbor), neighbor with
+                { Placement = at with { X = move.X, Y = move.Y } });
+        }
+        var proposed = snapshot with { Parts = parts };
+        proposed.Validate();
+        return proposed;
+    }
+
+    public void CommitAssistedPlacement(ProjectSnapshot expected, Guid id,
+        FixedPlacement placement, ImmutableArray<AssistedMove> moves)
+    {
+        if (!ReferenceEquals(expected, Snapshot))
+            throw new InvalidOperationException("Document changed during placement.");
+        ApplySnapshot(ProposeAssistedPlacement(Snapshot, id, placement, moves));
+    }
+
     public void SetAssistedPlacement(ProjectSnapshot expected, Guid id, bool enabled)
     {
         if (!ReferenceEquals(expected, Snapshot))

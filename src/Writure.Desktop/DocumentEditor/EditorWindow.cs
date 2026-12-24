@@ -76,7 +76,7 @@ public sealed class EditorWindow : Window
         _pageInspector = new PageInspector(lease, JumpToPart, JumpToText, UpdatePageLabels,
             BeginPageEdit, ApplyPageEdit, FinishPageEdit, active => _surface.IsEnabled = !active, InsertFromPaperAsync,
             BeginPaperGap, ApplyPaperGap, ApplyPaperGapField, ConvertPaperGap, CompletePaperGap, FinishPaperGap,
-            CommitPaperFlow, CommitPaperFree, CommitPaperResize);
+            CommitPaperFlow, CommitPaperFree, CommitPaperResize, CommitPaperAssisted, TogglePaperAssisted);
         _recovery = new RecoveryController(lease, _session, message => _recoveryStatus.Text = message);
         Width = 1080; Height = 800; MinWidth = 540; MinHeight = 400;
         var toolbar = new WrapPanel();
@@ -641,16 +641,33 @@ public sealed class EditorWindow : Window
 
     private void ToggleAssistedPlacement() => RunCommand(() =>
     {
-        if (_selected is not Guid id) return;
-        var snapshot = _session.Snapshot;
-        var part = snapshot.Parts.Single(p => p.Id == id);
-        if (part.Placement is not { } placement)
-            throw new InvalidOperationException("先にIL OFFでパーツを紙面へ自由配置してください。");
-        _session.SetAssistedPlacement(snapshot, id, !placement.Assisted);
-        RenderParts(id, false);
-        _status.Text = placement.Assisted ? "補助配置 OFF：他パーツの操作では移動しません。"
-            : "補助配置 ON：同一ページの固定パーツをILでリサイズする時、近傍移動の候補になります。";
+        if (_selected is Guid id) ChangeAssistedPlacement(_session.Snapshot, id);
     });
+
+    private void TogglePaperAssisted(ProjectSnapshot expected, Guid id) => RunCommand(() =>
+    {
+        if (!ReferenceEquals(expected, _session.Snapshot))
+            throw new InvalidOperationException("紙面が変更されました。");
+        ChangeAssistedPlacement(expected, id);
+    });
+
+    private void ChangeAssistedPlacement(ProjectSnapshot snapshot, Guid id)
+    {
+        var part = snapshot.Parts.Single(p => p.Id == id);
+        if (part.Placement?.Assisted == true)
+        {
+            _session.SetAssistedPlacement(snapshot, id, false);
+            RenderParts(id, false);
+            _status.Text = "補助配置 OFF：自由配置へ戻しました。";
+            return;
+        }
+        using var publication = PreparedPublication.Create(snapshot, _lease);
+        var plan = publication.ArrangeAssistedConversion(id);
+        if (!plan.IsSuccess) throw new InvalidOperationException(plan.Diagnostic);
+        _session.CommitAssistedPlacement(snapshot, id, plan.Placement!, plan.Moves);
+        RenderParts(id, false);
+        _status.Text = "補助配置 ON：紙面の位置を維持し、本文の回り込みと吸着を有効にしました。";
+    }
 
     private void ReturnToFlow() => RunCommand(() =>
     {
@@ -701,6 +718,33 @@ public sealed class EditorWindow : Window
             label.Text = "⋮⋮";
             ToolTip.SetTip(handle, pages.IsEmpty ? "クリックで選択 / Deleteで削除 / ドラッグで移動" :
                 $"出版ページ: {string.Join(", ", pages.Take(8).Select(p => p + 1))}{(pages.Length > 8 ? "…" : "")} / クリックで選択 / Deleteで削除");
+        }
+    }
+
+    private void CommitPaperAssisted(PageAssistedDrag drag, PageAssistedPlan preview)
+    {
+        FlushInputs();
+        if (_ilToggle.IsChecked != true || !drag.LastAttemptValid ||
+            !ReferenceEquals(drag.Snapshot, _session.Snapshot))
+            throw new InvalidOperationException("文書またはIL設定が変更されました。");
+        using var publication = PreparedPublication.Create(drag.Snapshot, _lease);
+        var plan = publication.ArrangeAssistedMove(drag, drag.Requested);
+        if (!plan.IsSuccess || !preview.IsSuccess || plan.Placement != preview.Placement ||
+            !plan.Moves.SequenceEqual(preview.Moves) ||
+            !plan.Page!.Roots.SequenceEqual(preview.Page!.Roots) ||
+            !plan.Page.Commands.SequenceEqual(preview.Page.Commands))
+            throw new InvalidOperationException(plan.Diagnostic ?? "補助配置候補が変化しました。");
+        _session.CommitAssistedPlacement(drag.Snapshot, drag.PartId, plan.Placement!, plan.Moves);
+        try
+        {
+            RenderParts(drag.PartId, false);
+            _discardButton.IsVisible = false;
+            _status.Text = $"補助配置を確定しました。近傍移動 {plan.Moves.Length} 個";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "配置は確定済みですが表示更新に失敗しました: " + ex.Message;
+            UpdateState();
         }
     }
 

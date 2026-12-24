@@ -77,6 +77,25 @@ public sealed class PreparedPublication : IDisposable
             snapshot => new PaginatedLayout(_backend).Arrange(snapshot, PaperSize.A4));
     }
 
+    public PageAssistedPlan ArrangeAssistedConversion(Guid id)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var matches = Pages.Select((page, index) => (page, index))
+            .Where(p => p.page.Roots.Any(r => r.PartId == id)).ToArray();
+        if (matches.Length != 1) return PageAssistedPlan.Fail("単一ページに収まるパーツを選択してください。");
+        return PageAssistedPlacement.Convert(_snapshot, matches[0].index, matches[0].page, id,
+            snapshot => new PaginatedLayout(_backend).Arrange(snapshot, PaperSize.A4));
+    }
+
+    public PageAssistedPlan ArrangeAssistedMove(PageAssistedDrag drag, PaperRect desired)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!ReferenceEquals(drag.Snapshot, _snapshot))
+            throw new InvalidOperationException("文書が変更されました。");
+        return PageAssistedPlacement.Move(drag, desired, Pages[drag.PageIndex],
+            snapshot => new PaginatedLayout(_backend).Arrange(snapshot, PaperSize.A4));
+    }
+
     public byte[] RenderLayout(PageLayout page)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
