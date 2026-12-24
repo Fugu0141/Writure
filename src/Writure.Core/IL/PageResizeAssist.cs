@@ -37,14 +37,24 @@ public static class PageResizeAssist
             return Fail(anchorError);
         if (!enabled || !drag.IsFixed) return new(measured, [], null);
 
-        if (PageResizeDrag.HasIncompleteRoots(before) || PageResizeDrag.HasIncompleteRoots(measured))
-            return Fail("分割されたパーツがあるページでは近傍移動を利用できません。IL OFFで確認してください。");
+        // An explicitly Assisted target is now an ordinary-flow obstacle.
+        // Flow text/roots can reflow, so only fixed roots participate in the
+        // local relocation transaction. Free target behavior remains guarded.
+        var obstacleTarget = placement?.Assisted == true;
+        var fixedIds = drag.Snapshot.Parts.Where(p => p.Placement is not null)
+            .Select(p => p.Id).ToHashSet();
+        PageRoot[] Relevant(PageLayout page) => page.Roots
+            .Where(r => !obstacleTarget || fixedIds.Contains(r.PartId)).ToArray();
+
+        if (!obstacleTarget &&
+            (PageResizeDrag.HasIncompleteRoots(before) || PageResizeDrag.HasIncompleteRoots(measured)))
+            return Fail("分割されたパーツがあるページでは自由配置の近傍移動を利用できません。IL OFFで確認してください。");
 
         var target = measured.Roots.Single(r => r.PartId == drag.PartId);
         var assistedIds = drag.Snapshot.Parts
             .Where(p => p.Placement is { Assisted: true } at && at.PageIndex == drag.PageIndex)
             .Select(p => p.Id).ToHashSet();
-        var roots = before.Roots.Select(r => new AssistRoot(r.PartId, r.Bounds,
+        var roots = Relevant(before).Select(r => new AssistRoot(r.PartId, r.Bounds,
             r.PartId == drag.PartId || assistedIds.Contains(r.PartId))).ToArray();
         var margin = drag.Paper.Margin;
         var area = new PaperRect(margin, margin, drag.Paper.Width - margin * 2, drag.Paper.Height - margin * 2);
@@ -64,23 +74,28 @@ public static class PageResizeAssist
             measured = final.Pages[drag.PageIndex];
         }
 
-        if (drag.ValidateMeasured(before, measured, true) is { } collisionError)
+        if (drag.ValidateMeasured(before, measured, !obstacleTarget) is { } collisionError)
             return Fail(collisionError);
-        if (measured.Roots.Length != before.Roots.Length ||
-            !measured.Roots.Select(r => r.PartId).ToHashSet().SetEquals(before.Roots.Select(r => r.PartId)))
+        var oldRoots = Relevant(before);
+        var finalRoots = Relevant(measured);
+        if (finalRoots.Length != oldRoots.Length ||
+            !finalRoots.Select(r => r.PartId).ToHashSet().SetEquals(oldRoots.Select(r => r.PartId)))
             return Fail("近傍配置の再計測でパーツの構成が変わりました。");
 
-        // A fixed-root operation cannot change unselected roots, and each
-        // proposed neighbor must remeasure to its exact predicted rectangle.
-        var expected = before.Roots.ToDictionary(r => r.PartId, r => r.Bounds);
+        var existing = oldRoots.Where(r => r.PartId != drag.PartId &&
+            PageResizeDrag.Overlap(r.Bounds, drag.Original)).Select(r => r.PartId).ToHashSet();
+        var expected = oldRoots.ToDictionary(r => r.PartId, r => r.Bounds);
         expected[drag.PartId] = target.Bounds;
         foreach (var change in neighbors) expected[change.Id] = change.Bounds;
-        foreach (var root in measured.Roots)
+        foreach (var root in finalRoots)
         {
             if (!Same(root.Bounds, expected[root.PartId]))
-                return Fail("再計測で予定外のパーツ配置または寸法変更が生じました。");
+                return Fail("再計測で予定外の固定パーツ配置または寸法変更が生じました。");
+            if (root.PartId == drag.PartId && finalRoots.Any(other => other.PartId != root.PartId &&
+                !existing.Contains(other.PartId) && PageResizeDrag.Overlap(root.Bounds, other.Bounds)))
+                return Fail("再計測で新しい固定パーツの重なりが生じました。");
             if (moves.Any(m => m.Id == root.PartId) &&
-                measured.Roots.Any(other => other.PartId != root.PartId &&
+                finalRoots.Any(other => other.PartId != root.PartId &&
                     PageResizeDrag.Overlap(root.Bounds, other.Bounds)))
                 return Fail("再計測で補助配置先に重なりが生じました。");
         }

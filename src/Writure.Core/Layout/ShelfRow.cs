@@ -8,6 +8,7 @@ internal sealed class ShelfRow(double width)
     private double _used;
     public Guid? LastId { get; private set; }
     public double Height { get; private set; }
+    public double NextX => _used + (LastId is null ? 0 : Gap);
 
     public bool CanFit(double itemWidth) => itemWidth > 0 &&
         _used + (LastId is null ? 0 : Gap) + itemWidth <= width + 0.00001;

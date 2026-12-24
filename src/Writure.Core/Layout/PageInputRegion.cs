@@ -13,11 +13,25 @@ public sealed record PageInputRegion(PaperRect Bounds, TextStyle Style, int Sour
         var left = double.PositiveInfinity; var top = double.PositiveInfinity;
         var right = double.NegativeInfinity; var bottom = double.NegativeInfinity;
         var start = int.MaxValue; var end = 0;
+        double? firstX = null, firstWidth = null, previousY = null, previousStep = null;
         foreach (var line in lines)
         {
             var extent = measurer.Measure(line.Text, line.Style);
             var metrics = measurer.GetMetrics(line.Style);
             var x = line.X + Math.Min(0, extent.Left);
+            // A native rectangular editor cannot accurately represent a
+            // paragraph that goes around a figure. Use whole-input fallback
+            // instead of pretending the union rectangle is a text field.
+            var width = line.InputWidth!.Value;
+            var y = line.Baseline - metrics.AboveBaseline;
+            if (fieldId is null && firstX is double anchor &&
+                (Math.Abs(anchor - x) > 0.00001 || Math.Abs(firstWidth!.Value - width) > 0.00001 ||
+                 Math.Abs(previousY!.Value + previousStep!.Value - y) > 0.00001))
+                return null;
+            firstX ??= x;
+            firstWidth ??= width;
+            previousY = y;
+            previousStep = metrics.AboveBaseline + metrics.BelowBaseline + metrics.Leading;
             left = Math.Min(left, x);
             right = Math.Max(right, x + line.InputWidth!.Value);
             top = Math.Min(top, line.Baseline - metrics.AboveBaseline);

@@ -714,7 +714,8 @@ public sealed class EditorWindow : Window
         using var publication = PreparedPublication.Create(drag.Snapshot, _lease);
         var plan = publication.ArrangeAssistedResize(drag, drag.Candidate, _ilToggle.IsChecked == true);
         if (!plan.IsSuccess || !preview.IsSuccess || !plan.Moves.SequenceEqual(preview.Moves) ||
-            !plan.Page!.Roots.SequenceEqual(preview.Page!.Roots))
+            (!plan.Page!.Roots.SequenceEqual(preview.Page!.Roots) ||
+             !plan.Page.Commands.SequenceEqual(preview.Page.Commands)))
             throw new InvalidOperationException(plan.Diagnostic ?? "リサイズ候補が変化しました。やり直してください。");
         _session.SetAssistedResize(drag.Snapshot, drag.PartId, drag.SizeFor(drag.Candidate),
             drag.PlacementFor(drag.Candidate), plan.Moves);

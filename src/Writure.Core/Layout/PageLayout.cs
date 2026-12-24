@@ -89,6 +89,10 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
     public const int DefaultPageLimit = FixedPlacement.MaxPageCount;
 
     public PaginatedLayoutResult Arrange(ProjectSnapshot snapshot, PaperSize paper, int pageLimit = DefaultPageLimit)
+        => ArrangeCore(snapshot, paper, pageLimit, true);
+
+    private PaginatedLayoutResult ArrangeCore(ProjectSnapshot snapshot, PaperSize paper, int pageLimit,
+        bool reserveAssisted)
     {
         snapshot.Validate();
         paper.Validate();
@@ -102,6 +106,23 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
         var printableWidth = paper.Width - 2 * paper.Margin;
         var shelf = new ShelfRow(printableWidth);
         PaginatedLayoutResult Fail(string message) => new(snapshot.ProjectId, snapshot.Revision, [], message);
+        FlowObstacleMap? obstacles = null;
+        if (reserveAssisted)
+        {
+            var reserved = snapshot.Parts.Where(p => p.Placement?.Assisted == true).ToImmutableArray();
+            if (!reserved.IsEmpty)
+            {
+                // Measure actual template growth and text wrapping using the same
+                // backend. This inner pass has no obstacle recursion.
+                var measured = ArrangeCore(snapshot with { Parts = reserved }, paper, pageLimit, false);
+                if (!measured.IsSuccess) return Fail(measured.Diagnostic ?? "補助配置を計測できません。");
+                var occupied = measured.Pages.Select((p, index) => (p, index))
+                    .Where(item => !item.p.Roots.IsDefaultOrEmpty)
+                    .ToDictionary(item => item.index, item => item.p.Roots.Select(r => r.Bounds).ToArray());
+                if (occupied.Count > 0) obstacles = new(paper, occupied);
+            }
+        }
+
         bool NextPage()
         {
             if (pages.Count >= pageLimit) return false;
@@ -136,7 +157,70 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
             AddGap(last);
         }
 
-        // Flow first, fixed overlay second. Fixed parts do not consume flow space.
+        bool NextClearPage()
+        {
+            do { if (!NextPage()) return false; }
+            while (obstacles?.HasPage(pages.Count - 1) == true);
+            return true;
+        }
+
+        // Search monotonically down the current page, then later pages.
+        // A line chooses the widest usable interval (leftmost tie), while
+        // a rigid root keeps its width and uses the first fitting interval.
+        bool FindSlot(double requiredWidth, double height, bool widest, out FlowSpan slot)
+        {
+            slot = default;
+            if (requiredWidth > printableWidth + epsilon || height > printableHeight + epsilon) return false;
+            while (true)
+            {
+                if (y + height <= bottom + epsilon)
+                {
+                    var spans = obstacles?.Spans(pages.Count - 1, y, height)
+                        ?? [new FlowSpan(paper.Margin, printableWidth)];
+                    var fits = spans.Where(span => span.Width >= requiredWidth - epsilon && span.Width > epsilon);
+                    if (widest) fits = fits.OrderByDescending(span => span.Width).ThenBy(span => span.X);
+                    slot = fits.FirstOrDefault();
+                    if (slot.Width > 0) return true;
+                    if (obstacles?.NextOpenY(pages.Count - 1, y, height) is double next && next > y + epsilon)
+                    {
+                        y = next;
+                        continue;
+                    }
+                }
+                if (!NextPage()) return false;
+            }
+        }
+
+        // Preserve the existing shelf when the next whole root fits. If it
+        // collides, finish the row and locate a rigid, unobstructed rectangle.
+        bool PlaceWhole(Guid id, double width, double height, bool allowShelf,
+            out double x, out bool inShelf)
+        {
+            x = paper.Margin;
+            inShelf = false;
+            if (allowShelf)
+            {
+                if (shelf.CanFit(width) && y + Math.Max(shelf.Height, height) <= bottom + epsilon &&
+                    obstacles!.IsClear(pages.Count - 1, new(paper.Margin + shelf.NextX, y, width, height)))
+                {
+                    x += shelf.Add(id, width, height);
+                    inShelf = true;
+                    return true;
+                }
+                FlushShelf();
+            }
+            if (!FindSlot(width, height, false, out var slot)) return false;
+            x = slot.X;
+            if (allowShelf && Math.Abs(x - paper.Margin) <= epsilon)
+            {
+                x += shelf.Add(id, width, height);
+                inShelf = true;
+            }
+            return true;
+        }
+
+        // Flow first for paint order, fixed overlay second. Only explicitly
+        // Assisted overlays reserve flow space; legacy Free overlays do not.
         foreach (var part in snapshot.Parts.Where(p => p.Placement is null)
                      .Concat(snapshot.Parts.Where(p => p.Placement is not null)))
         {
@@ -175,13 +259,17 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                     if (measured.Height > printableHeight + epsilon && splittable)
                     {
                         FlushShelf();
+                        // A split composite cannot be wrapped around a partial obstacle.
+                        // Keep its fragments on unobstructed pages without clipping.
+                        if (obstacles?.HasPage(pages.Count - 1) == true && !NextClearPage())
+                            return Fail("補助配置を避けるページがありません。");
                         var split = TemplatePagination.Split(part.Id, definition, measured, measurer,
                             bottom - y, printableHeight, pageLimit - pages.Count + 1);
-                        if (split.FirstOnNewPage && !NextPage())
+                        if (split.FirstOnNewPage && !NextClearPage())
                             return Fail("ページ数の上限を超えています。");
                         for (var i = 0; i < split.Fragments.Length; i++)
                         {
-                            if (i != 0 && !NextPage()) return Fail("ページ数の上限を超えています。");
+                            if (i != 0 && !NextClearPage()) return Fail("ページ数の上限を超えています。");
                             var fragment = split.Fragments[i];
                             foreach (var command in fragment.Commands)
                             {
@@ -199,11 +287,19 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                 catch (InvalidDataException ex) { return Fail($"自作パーツ {definition.Name}: {ex.Message}"); }
                 // Narrow, fully fitting templates share a deterministic row.
                 var inShelf = snapshot.SpatialFlow && fixedPosition is null;
-                if (inShelf && (!shelf.CanFit(measured.Width) || y + Math.Max(shelf.Height, measured.Height) > bottom + epsilon))
-                    FlushShelf();
-                if (fixedPosition is null && y + measured.Height > bottom + epsilon && !NextPage())
-                    return Fail("ページ数の上限を超えています。");
-                if (inShelf) startX += shelf.Add(part.Id, measured.Width, measured.Height);
+                if (obstacles is not null && fixedPosition is null)
+                {
+                    if (!PlaceWhole(part.Id, measured.Width, measured.Height, inShelf, out startX, out inShelf))
+                        return Fail("パーツが補助配置を避けて紙面に収まりません。");
+                }
+                else
+                {
+                    if (inShelf && (!shelf.CanFit(measured.Width) || y + Math.Max(shelf.Height, measured.Height) > bottom + epsilon))
+                        FlushShelf();
+                    if (fixedPosition is null && y + measured.Height > bottom + epsilon && !NextPage())
+                        return Fail("ページ数の上限を超えています。");
+                    if (inShelf) startX += shelf.Add(part.Id, measured.Width, measured.Height);
+                }
                 AddRoot(fixedPosition?.PageIndex ?? pages.Count - 1, part.Id,
                     new(startX, y, fixedPosition?.Width ?? measured.Width, measured.Height));
                 foreach (var item in measured.Elements)
@@ -248,6 +344,65 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
             var firstY = 0d;
             var lastPage = -1;
             var lastBottom = 0d;
+            var obstacleFragment = false;
+            if (obstacles is not null && fixedPosition is null && part.Size is null)
+            {
+                // Keep the original logical text and source offsets. Every
+                // physical line is measured against the interval available at
+                // its baseline, not a guessed character count.
+                var rectilinear = true;
+                var firstX = 0d;
+                var firstWidth = 0d;
+                var previousY = 0d;
+                var ink = metrics.AboveBaseline + metrics.BelowBaseline;
+                foreach (var paragraph in printable.Text.Split('\n'))
+                {
+                    var starts = StringInfo.ParseCombiningCharacters(paragraph);
+                    var index = 0;
+                    do
+                    {
+                        var lineOffset = index < starts.Length ? starts[index] : 0;
+                        var minWidth = 0d;
+                        if (index < starts.Length &&
+                            !TryExtent(paragraph[lineOffset..(index + 1 < starts.Length ? starts[index + 1] : paragraph.Length)],
+                                style, out minWidth, out _))
+                            return Fail("文字計測結果が不正です。");
+                        if (!FindSlot(minWidth, ink, true, out var slot))
+                            return Fail("文字が補助配置を避けて紙面に収まりません。");
+                        startX = slot.X;
+                        availableWidth = slot.Width;
+                        var line = new StringBuilder();
+                        while (index < starts.Length)
+                        {
+                            var grapheme = paragraph[starts[index]..(index + 1 < starts.Length ? starts[index + 1] : paragraph.Length)];
+                            var candidate = line.ToString() + grapheme;
+                            if (!TryExtent(candidate, style, out var width, out _))
+                                return Fail("文字計測結果が不正です。");
+                            if (width > availableWidth + epsilon)
+                            {
+                                if (line.Length == 0) return Fail("文字が利用可能な幅に収まりません。");
+                                break;
+                            }
+                            line.Append(grapheme);
+                            index++;
+                        }
+                        if (firstPage is null) { firstX = startX; firstWidth = availableWidth; }
+                        else if (Math.Abs(firstX - startX) > epsilon || Math.Abs(firstWidth - availableWidth) > epsilon ||
+                            Math.Abs(previousY + step - y) > epsilon) rectilinear = false;
+                        previousY = y;
+                        if (!WriteLine(line.ToString(), paragraphStart + lineOffset))
+                            return Fail("本文が紙面またはページ数の上限に収まりません。");
+                    } while (index < starts.Length);
+                    paragraphStart += paragraph.Length + 1;
+                }
+                // A nonrectangular paragraph has no single movable root.
+                if (rectilinear && firstPage is int singlePage && singlePage == lastPage)
+                    AddRoot(singlePage, part.Id, new(firstX, firstY, firstWidth, lastBottom - firstY));
+                y += 6;
+                AddGap(part.Id);
+                continue;
+            }
+
             // Explicit-size text is measured before placing its root. Ordinary
             // flowing paragraphs retain the existing streaming pagination path.
             var buffer = part.Size is null ? null : new List<(string Text, int Start)>();
@@ -281,7 +436,17 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
                 var ink = metrics.AboveBaseline + metrics.BelowBaseline;
                 var measuredHeight = Math.Max(part.Size!.Height, (buffer.Count - 1) * step + ink);
                 var inShelf = snapshot.SpatialFlow && fixedPosition is null && measuredHeight <= printableHeight + epsilon;
-                if (inShelf)
+                if (obstacles is not null && fixedPosition is null && measuredHeight <= printableHeight + epsilon)
+                {
+                    if (!PlaceWhole(part.Id, availableWidth, measuredHeight, inShelf, out startX, out inShelf))
+                        return Fail("本文ブロックが補助配置を避けて紙面に収まりません。");
+                }
+                else if (obstacles is not null && fixedPosition is null)
+                {
+                    FlushShelf();
+                    obstacleFragment = true;
+                }
+                else if (inShelf)
                 {
                     if (!shelf.CanFit(availableWidth) || y + Math.Max(shelf.Height, measuredHeight) > bottom + epsilon)
                         FlushShelf();
@@ -325,6 +490,11 @@ public sealed class PaginatedLayout(ITextMeasurer measurer)
             {
                 var inkHeight = metrics.AboveBaseline + metrics.BelowBaseline;
                 if (inkHeight > printableHeight + epsilon) return false;
+                if (obstacleFragment)
+                {
+                    if (!FindSlot(availableWidth, inkHeight, false, out var slot)) return false;
+                    startX = slot.X;
+                }
                 if (y + inkHeight > bottom + epsilon)
                 {
                     if (fixedPosition is not null || !NextPage()) return false;
